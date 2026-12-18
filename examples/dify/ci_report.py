@@ -2,6 +2,8 @@
 
 import datetime as dt
 from collections import Counter
+from pathlib import Path
+import nightly
 
 import deploy as d
 
@@ -69,7 +71,12 @@ def lines(start, end):
             ]
         )
         for task, item in r["jobs"].items():
+            summary = item.get("summary", "")
+            if task in ("tools", "e2e-support", "mysql 8.0", "mysql 8.4") and item.get("log"):
+                log = Path(r["logs"]) / item["log"]
+                if log.is_file():
+                    summary = nightly.results(log)
             out.append(
-                f"| {task} | {LABEL[item['status']]} | {item.get('seconds', '—')} | {item.get('summary', '—')} | {item.get('reason', item.get('log', '—'))} |"
+                f"| {task} | {LABEL[item['status']]} | {item.get('seconds', '—')} | {summary or '—'} | {item.get('reason', item.get('log', '—'))} |"
             )
     return out

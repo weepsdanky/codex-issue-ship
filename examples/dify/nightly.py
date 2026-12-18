@@ -170,9 +170,11 @@ def prepare(sha):
     mkdir -p ~/work; cd ~/work
     git init -q -b main
     git reset --quiet --hard HEAD 2>/dev/null || true
-    git ls-files -z | xargs -0 -r rm -f --
     rm -f api/.env docker/middleware.env
-    git clean -ffdq -e node_modules -e .venv
+    # Use the old .gitignore while removing generated files. Preserve root-owned
+    # middleware volumes until the guest's reset routine takes over.
+    git clean -ffdq -e node_modules -e .venv -e docker/volumes/
+    git ls-files -z | xargs -0 -r rm -f --
     cp -a ~/stage/. .
     (cd ~/stage && find . -mindepth 1 -delete)
     git add -A
@@ -195,7 +197,13 @@ def results(log):
     counts = Counter()
     with log.open(errors="replace") as src:
         for line in src:
-            line = re.sub(r"\x1b\[[0-9;]*m", "", line.strip())
+            line = re.sub(r"\x1b\[[0-9;]*m", "", line).strip()
+            node = re.match(r"^ℹ (pass|fail|skipped) (\d+)$", line)
+            if node and int(node[2]):
+                counts[{"pass": "passed", "fail": "failed", "skipped": "skipped"}[node[1]]] += int(node[2])
+            if log.name == "e2e-support.log" and re.match(r"^\d+ scenarios? ", line):
+                counts["dry-run"] += int(line.split()[0])
+                continue
             if (
                 re.match(r"^=+ .* in [0-9.]+s", line)
                 or re.match(r"^\d+ scenarios? \(", line)

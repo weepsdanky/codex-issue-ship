@@ -68,7 +68,7 @@ case "$task" in
     sed -i 's/"build": "next build"/"build": "next build --webpack"/' web/package.json
     grep -q '"build": "next build --webpack"' web/package.json
     sed -i '/^const nextConfig: NextConfig = {/a\  experimental: { cpus: 1, webpackBuildWorker: true, webpackMemoryOptimizations: true },' web/next.config.ts
-    if [[ -n "${HTTPS_PROXY:-}" && "$HTTPS_PROXY" != *@* ]]; then
+    if [[ -n "${HTTPS_PROXY:-}" && "$HTTPS_PROXY" != *@* && "${HTTP_PROXY:-}" != *@* ]]; then
       # Only propagate a credential-free proxy to the plugin installer inside the VM.
       sed -i '/^  plugin_daemon:$/,/^  [^ ]/ { /^    environment:$/a\      HTTPS_PROXY: ${HTTPS_PROXY:-}\n      HTTP_PROXY: ${HTTP_PROXY:-}\n      NO_PROXY: ${NO_PROXY:-localhost,127.0.0.1},host.docker.internal,api,plugin_daemon
       }' docker/docker-compose.middleware.yaml
@@ -193,7 +193,7 @@ case "$task" in
     pnpm run ci ;;
   web-unit) cd web; vp test run --project unit --reporter=minimal --maxWorkers=2 --shard="$arg/4" ;;
   web-browser) cd web; vp test run --project browser --silent=passed-only --maxWorkers=2 --shard="$arg/2" ;;
-  ui) cd packages/dify-ui; vp test run --project unit --silent=passed-only; vp run test:visual; vp pack ;;
+  ui) cd packages/dify-ui; vp test run --project unit --silent=passed-only; vp run test:visual; vp pack; git diff --exit-code -- package.json ;;
   docs) cd packages/dify-ui-docs; vp test run; vp build; vp run test:static; vp run export:package-docs ;;
   web-knip)
     failed=0

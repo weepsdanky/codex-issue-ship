@@ -112,6 +112,13 @@ class LocalCITest(unittest.TestCase):
         self.assertIn("581 passed, 6 skipped", report)
         self.assertIn("本期暂无全量记录", "\n".join(ci_report.lines(start - dt.timedelta(days=1), start)))
 
+    def test_cucumber_dry_run_separate_from_unit_tests(self):
+        log = d.STATE / "e2e-support.log"
+        log.write_text(
+            "160 scenarios (160 skipped)\n1234 steps (1234 skipped)\n\033[2m     Tests \033[22m82 passed (82)\n"
+        )
+        self.assertEqual(nightly.results(log), "160 dry-run, 82 passed")
+
     def test_no_false_green(self):
         for status in ("timeout", "failed", "blocked", "running", "unconfigured", "waiting"):
             self.assertEqual(nightly.complete({"jobs": {"x": {"status": status}}}), "attention")
