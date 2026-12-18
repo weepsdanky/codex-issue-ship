@@ -216,3 +216,32 @@ class RepairTest(unittest.TestCase):
             self.assertNotIn("PRIVATE", str(model.call_args_list))
             self.assertEqual(self.j["reviewed"], self.head)
         self.assertIn("dark", src.read_text())
+
+    def test_snapshot_preserves_content_and_ignores_developer_hooks(self):
+        import os
+        import subprocess
+
+        stage = d.HOME / "stage"
+        work = d.HOME / "work"
+        stage.mkdir()
+        env = dict(os.environ, HOME=str(d.HOME), GIT_CONFIG_NOSYSTEM="1")
+        script = r.nightly.IMPORT_SNAPSHOT.replace("xargs -0 -r", "xargs -0")
+        for sha in (self.base, self.head):
+            (stage / "file.txt").write_text(sha)
+            subprocess.run(["bash", "-ec", script, "sync", sha], env=env, cwd=d.HOME, check=True, timeout=60)
+            self.assertEqual((work / "file.txt").read_text(), sha)
+            hook = work / ".git/hooks/pre-commit"
+            hook.write_text("#!/bin/sh\nexit 1\n")
+            hook.chmod(0o755)
+        self.assertEqual(r.ship.git(work, "log", "-2", "--format=%s").splitlines(), [self.head, self.base])
+
+    def test_shared_ui_token_only(self):
+        path = "packages/dify-ui/src/dialog/index.tsx"
+        src = d.HOME / path
+        src.parent.mkdir(parents=True)
+        src.write_text("system-xs-regular text-text-tertiary")
+        edit = dict(path=path, before="text-text-tertiary", after="hidden")
+        with self.assertRaises(r.ship.Stop):
+            r.edit(d.HOME, [edit])
+        r.edit(d.HOME, [dict(edit, after="text-text-secondary")])
+        self.assertEqual(src.read_text(), "system-xs-regular text-text-secondary")

@@ -3,8 +3,6 @@
 import json
 import os
 import re
-import subprocess as sp
-from pathlib import Path
 
 import author
 import deploy as d

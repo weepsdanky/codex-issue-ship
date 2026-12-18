@@ -33,7 +33,9 @@ PATCH = review.obj(
     edits={"type": "array", "items": review.obj(path=review.S, before=review.S, after=review.S)},
 )
 SHA = re.compile("[0-9a-f]{40}")
-WEB = re.compile(r"web/(?:app/components|features|utils)/[a-zA-Z0-9_/-]+\.tsx?")
+WEB = re.compile(
+    r"web/(?:app/components|features|utils)/[a-zA-Z0-9_/-]+\.tsx?|packages/dify-ui/src/[a-z-]+/index\.tsx"
+)
 FORBIDDEN = re.compile(
     r"(?i)(?:\b(?:eval|exec|fetch|process|window|document|globalThis|require|import|export|open|os|sys|subprocess|socket|requests|httpx|innerHTML|dangerouslySetInnerHTML|localStorage|sessionStorage|cookie|axios|Function|__import__)\b|https?://|@ts-|eslint|oxlint|noqa|\.skip\(|\.only\(|aria-hidden|\b(?:skip|xfail)\b|\bdata:|javascript:|__\w+__)"
 )
@@ -129,6 +131,11 @@ def edit(root, changes):
         path = root / name
         require(path.resolve() == path and path.is_file() and not os.access(path, os.X_OK), "Invalid target")
         require(len(new) + len(old) < 3000 and not FORBIDDEN.search(old + " " + new), "Sensitive edit")
+        if name.startswith("packages/dify-ui/"):
+            require(
+                re.fullmatch(r"text-text-[a-z-]+", old) and re.fullmatch(r"text-text-[a-z-]+", new),
+                "Only shared text color tokens",
+            )
         text = path.read_text()
         require(text.count(old) == 1, "Non-unique replacement")
         path.write_text(text.replace(old, new))
@@ -139,7 +146,7 @@ def edit(root, changes):
 
 def suggest(j, root):
     evidence = failure_text(j)
-    listing = ship.git(root, "ls-files", "web", "api").splitlines()
+    listing = ship.git(root, "ls-files", "web", "api", "packages/dify-ui/src").splitlines()
     files = [p for p in listing if safe_path(p)]
     terms = set(re.findall("[a-z]{4,}", evidence.lower())) - {
         "test",
@@ -175,7 +182,7 @@ def suggest(j, root):
             excerpts[p] = (root / p).read_text()
     require(excerpts, "No safe code match")
     change = review.model(
-        "Fix only the reported failure. Propose minimal unique before/after replacements using the supplied source files. Do not change tests, suppress assertions, hide UI, add privileges, dependencies or network I/O. Return no edits if not certain. Use an English conventional fix title.\n"
+        "Fix only the reported failure. Propose minimal unique before/after replacements using the supplied source files. In packages/dify-ui only replace a single text-text-* color token per edit. Do not change tests, suppress assertions, hide UI, add privileges, dependencies or network I/O. Return no edits if not certain. Use an English conventional fix title.\n"
         + json.dumps([evidence, plan, excerpts]),
         PATCH,
     )
@@ -424,7 +431,7 @@ def verify(j, root):
     files = ship.git(root, "diff", "--name-only", j["base"], j["head"]).splitlines()
     require(files and all(map(safe_path, files)), "Unexpected paths")
     diff = ship.git(root, "diff", "--binary", j["base"], j["head"]) + "\n"
-    web = any(p.startswith("web/") for p in files)
+    web = any(p.startswith(("web/", "packages/dify-ui/")) for p in files)
     status(j, "pending")
     try:
         nightly.prepare(j["base"])

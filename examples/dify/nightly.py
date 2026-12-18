@@ -148,6 +148,29 @@ def upload(name):
         )
 
 
+IMPORT_SNAPSHOT = """
+    mkdir -p ~/work; cd ~/work
+    git init -q -b main
+    git reset --quiet --hard HEAD 2>/dev/null || true
+    rm -f api/.env docker/middleware.env
+    # Use the old .gitignore while removing generated files. Preserve root-owned
+    # middleware volumes until the guest's reset routine takes over.
+    git clean -ffdq -e node_modules -e .venv -e docker/volumes/
+    git ls-files -z | xargs -0 -r rm -f --
+    cp -a ~/stage/. .
+    (cd ~/stage && find . -mindepth 1 -delete)
+    git add -A
+    if [ "$(git log -1 --format=%s 2>/dev/null || true)" != "$1" ] || ! git diff --cached --quiet; then
+        # Import an immutable snapshot without running developer hooks that rewrite it.
+        # Style checks run separately and must never prevent the remaining suites.
+        parent=()
+        if git rev-parse --verify HEAD >/dev/null 2>&1; then parent=(-p HEAD); fi
+        commit=$(git -c user.name=CI -c user.email=local@example.invalid commit-tree "$(git write-tree)" "${parent[@]}" -m "$1")
+        git update-ref HEAD "$commit"
+    fi
+    """
+
+
 def prepare(sha):
     boot()
     for name in ["guest_step.py", "guest_ci.sh"]:
@@ -166,22 +189,7 @@ def prepare(sha):
         vm_args(
             "bash",
             "-ec",
-            """
-    mkdir -p ~/work; cd ~/work
-    git init -q -b main
-    git reset --quiet --hard HEAD 2>/dev/null || true
-    rm -f api/.env docker/middleware.env
-    # Use the old .gitignore while removing generated files. Preserve root-owned
-    # middleware volumes until the guest's reset routine takes over.
-    git clean -ffdq -e node_modules -e .venv -e docker/volumes/
-    git ls-files -z | xargs -0 -r rm -f --
-    cp -a ~/stage/. .
-    (cd ~/stage && find . -mindepth 1 -delete)
-    git add -A
-    if [ "$(git log -1 --format=%s 2>/dev/null || true)" != "$1" ] || ! git diff --cached --quiet; then
-        git -c user.name=CI -c user.email=local@example.invalid commit -qm "$1" --allow-empty
-    fi
-    """,
+            IMPORT_SNAPSHOT,
             "sync",
             sha,
         ),
@@ -296,7 +304,7 @@ def run_incremental(group, root, files):
                     continue
                 if "node_modules" in rel.parts or path.is_symlink() or not path.is_file():
                     continue
-                if str(rel) == ".ci-input":
+                if str(rel) in (".ci-input", ".ci-style"):
                     continue
                 tar.add(path, arcname=str(rel), recursive=False)
             data_paths = "".join(
@@ -307,6 +315,16 @@ def run_incremental(group, root, files):
             info = tarfile.TarInfo(".ci-input")
             info.size = len(data_paths)
             tar.addfile(info, io.BytesIO(data_paths))
+            lint_paths = "".join(
+                "./" + x + "\0"
+                for x in files
+                if x.startswith(("web/", "packages/", "e2e/", "cli/", "sdks/"))
+                and x.endswith((".ts", ".tsx", ".js", ".jsx"))
+                and (root / x).is_file()
+            ).encode()
+            info = tarfile.TarInfo(".ci-style")
+            info.size = len(lint_paths)
+            tar.addfile(info, io.BytesIO(lint_paths))
         data.seek(0)
         result = sp.run(
             vm_args(

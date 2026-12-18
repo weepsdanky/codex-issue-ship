@@ -6,12 +6,12 @@
 
 1. LaunchAgent `local.difyship.prci` 每 60 秒分页查看 fork 的所有开放 PR，包括草稿。每个 PR、head、base 组合检查一次。轮询只看到最新版本，短时间内连续推送可能合并为一次检查。
 2. 获取 GitHub 生成的合并提交，核验两个父提交，导出独立目录。合并冲突或引用变动会留下异常记录并重试。提交状态为 `dify-mini/incremental`。自动合并还要求本地通过记录、独立审查和已有回归门槛。人工合并仍由维护者控制。
-3. Python、JS、TS、JSON 按变更文件检查。API 选取已有对应模块及修改过的单测，迁移和模型改动增加离线 SQL。Agent、Go、CLI、SDK、UI、Web、E2E 支持代码按路径路由到各自的测试。没有映射的 API 模块会挡住自动合并。仅文档改动可能只有路径和语法筛选。
+3. Python、JS、TS、JSON 按变更文件检查。前端改动在离线容器中额外运行项目的 vp check，报告格式、Lint 和类型错误。API 选取已有对应模块及修改过的单测，迁移和模型改动增加离线 SQL。Agent、Go、CLI、SDK、UI、Web、E2E 支持代码按路径路由到各自的测试。没有映射的 API 模块会挡住自动合并。仅文档改动可能只有路径和语法筛选。
 4. PR 测试运行在无网络、非 root 的临时容器内，使用预装依赖。只读挂载或标准输入传源码，无宿主 Git 历史、令牌和 Docker socket。依赖发生变化时可能需要先更新可信基线镜像。PR 自带的工作流不会在主机上执行。上游 PR 只进入既有同步和评审队列。
 
 ## 夜间任务与上游对应关系
 
-北京时间 01:00 运行 `local.difyship.nightly`。主机时区须为上海。LaunchAgent 依赖图形会话，登录后会尝试补跑。夜间任务固定本地最近抓取的 `origin/main`，串行执行，保留日志 14 天。中断后同日同 SHA 重新启动会复用已通过的任务。前置任务失败会阻塞依赖项，其他检查继续。流程在独立 VM 执行可信主分支代码，包含构建脚本、Docker、测试数据库和临时管理员。禁止把生产凭据、生产数据或宿主目录挂进 VM。
+北京时间 01:00 运行 `local.difyship.nightly`。主机时区须为上海。LaunchAgent 依赖图形会话，登录后会尝试补跑。夜间任务固定本地最近抓取的 `origin/main`，串行执行，保留日志 14 天。中断后同日同 SHA 重新启动会复用已通过的任务。前置任务失败会阻塞依赖项，其他检查继续。内部快照通过 Git 的 commit-tree 创建，防止开发提交钩子改写待测源码。仓库级检查仍由 ts-style 运行。流程在独立 VM 执行可信主分支代码，包含构建脚本、Docker、测试数据库和临时管理员。禁止把生产凭据、生产数据或宿主目录挂进 VM。
 
 | 上游入口 | 在本地执行的内容 |
 |---|---|
@@ -32,7 +32,7 @@
 此示例要求先有项目专用的 DifyShip 目录、镜像和登录环境。其他项目从[通用控制器](../../README.md)开始，替换路径匹配、验证指令、目标仓库和状态名。用 Apple Silicon、Lima 2.3.1 和 Ubuntu 24.04 arm64 验证。预留充足的 SSD 空间，建议新环境至少留出 60 GiB。创建 VM 前核验 Ubuntu 发布的 SHA256 并在 YAML 中固定镜像摘要。已有 VM 请勿重复创建。
 
 1. 把实例脚本放入 `~/DifyShip/bin`，解引用 `checks.py` 的相对链接。Lima 的 bin 和 libexec 放在 `~/DifyShip/ci-tools` 下。用 `ci-tools/bin/limactl start -y ./dify-ci.yaml` 新建 VM。
-2. 在 VM 安装 `docker.io docker-compose-v2 build-essential jq unzip golang-go libpq-dev pkg-config libgomp1 libmagic1 python3-yaml`，用户加入 docker 组并重新登录。准备 8 GiB 交换空间，确保 Docker 和测试工具可访问软件源。把 `guest_tools.py` 传入 VM 运行，准备 Node 24、pnpm 12、Bun 1.4.5、uv。创建 `~/ci.env`，至少写入 `export PATH="$HOME/.local/bin:$PATH"`。启用代理时让本机和 Docker 服务名绕过代理。预拉取 `node:24-bookworm-slim`，在 VM 内针对可信快照预热 Go 工具链和模块。
+2. 在 VM 安装 `docker.io docker-compose-v2 build-essential jq unzip golang-go libpq-dev pkg-config libgomp1 libmagic1 python3-yaml`，用户加入 docker 组并重新登录。准备 8 GiB 交换空间，确保 Docker 和测试工具可访问软件源。把 `guest_tools.py` 传入 VM 运行，准备 Node 24、pnpm 12、Bun 1.4.5、uv。创建 `~/ci.env`，至少写入 `export PATH="$HOME/.local/bin:$PATH"`。启用代理时让本机和 Docker 服务名绕过代理。预拉取 `node:24-bookworm-slim`，在 VM 内针对可信快照预热 Go 工具链和模块。将 `Dockerfile.pr-ui` 复制到 VM，运行 `docker build -t dify-pr-ui:1 - < Dockerfile.pr-ui`。在可信基线上完成 browsers 任务，UI 增量测试会只读挂载已安装的 Chromium，测试期间没有外部网络。离线容器内关闭 Playwright 的 trace 录制，防止临时磁盘被跟踪文件占满。浏览器测试及断言全部执行。
 3. Mac 上的 `dify-ci-agent:1` 通过 `Dockerfile.agent-ci` 构建。构建上下文只放可信基线的 `dify-agent/pyproject.toml` 和 `dify-agent/uv.lock`。其他依赖包括原有 `difyship-check:1`、`dify-loop:1` 和本地 API 运行镜像。
 4. 在 Mac 的 `~/DifyShip` 执行 `source bin/session` 和 `python3 bin/install.py`。安装器注册所有实例任务。第一次运行会下载依赖和浏览器。更新工具后可手动复测。
 
@@ -56,7 +56,7 @@ launchctl print "gui/$(id -u)/local.difyship.nightly"
 Mac mini 上的 `local.difyship.repair` 每 120 秒检查最近三期全量记录。以日期、源码 SHA 和检查名去重，按项写入 `state/repair-*.json`。原始红灯保留，日报单列复测结果、PR、合并和实际部署版本。检查失败与超时会进入复现流程。跳过依赖被阻断的项，优先修复其前置检查。涉及外部模型凭据的任务只报告，缺配置不触发代码生成。
 
 1. 在独占的 `dify-ci` 虚拟机中，以已部署的最新 main 快照运行依赖和原任务。已恢复的检查记录为未复现。资源、服务、配置或不确定的失败保留给维护者检查。
-2. Codex 以禁用工具的只读模式从过滤后的日志定位问题，下一次调用只能提出小范围文本替换。控制器只允许选定 Web 组件、工具和 API 工具代码的已有普通文件，最多 5 个文件、16 处替换。自动改动不涉及测试、工作流、依赖、权限和部署。独立审查通过才向指定 fork 推送新分支并开 PR。
+2. Codex 以禁用工具的只读模式从过滤后的日志定位问题，下一次调用只能提出小范围文本替换。控制器只允许选定 Web 组件、工具和 API 工具代码的已有普通文件，最多 5 个文件、16 处替换。共享 UI 组件入口仅允许替换 text-text-* 颜色令牌。自动改动不涉及测试、工作流、依赖、权限和部署。独立审查通过才向指定 fork 推送新分支并开 PR。
 3. 增量测试通过后，在干净基线上应用已审查补丁，再跑同一个失败任务。浏览器任务必须有通过的场景，不能缩减已知通过与失败的总数或增加跳过数。Web 改动还会从这次构建打包 standalone 镜像，在无网络容器中请求安装页。镜像 ID 与源码树绑定。部署时只复用匹配合并树的镜像。
 4. 合并前重新核对 fork、main、PR head、预合并树、审查意见、提交状态、检查和本机健康。排他锁串行处理合并。出现基线漂移就停止使用已有证明。合并后由原部署服务执行回归、备份、切换与探活。仅在版本历史出现对应提交后记为已上线。
 5. 后续项目需要替换 `issues.TARGET`、作者和 fork 校验、路径策略、环境、检查表、部署及验证逻辑。切勿直接在其他项目使用本实例的写入权限或配置。
