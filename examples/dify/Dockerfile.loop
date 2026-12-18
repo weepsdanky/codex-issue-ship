@@ -1,0 +1,3 @@
+FROM node:24-alpine
+RUN apk add --no-cache python3 bash && npm install --global --ignore-scripts --no-fund --no-audit typescript@5.9.3
+ENV NODE_PATH=/usr/local/lib/node_modules PYTHONDONTWRITEBYTECODE=1

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "codex-issue-ship"
-version = "0.1.0"
+version = "0.2.0"
 description = "Issue to tested pull request to GitHub Release with Codex CLI"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -12,6 +12,8 @@ dependencies = []
 
 [project.scripts]
 issue-ship = "ship:main"
+ship-loops = "loops.__main__:main"
 
 [tool.setuptools]
 py-modules = ["ship"]
+packages = ["loops"]

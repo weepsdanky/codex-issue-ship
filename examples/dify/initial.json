@@ -1,0 +1,25 @@
+{
+  "services": {
+    "api": {
+      "image": "langgenius/dify-api:fa195a47817cec769033dc504f7459fe190b7edb"
+    },
+    "worker": {
+      "image": "langgenius/dify-api:fa195a47817cec769033dc504f7459fe190b7edb"
+    },
+    "worker_beat": {
+      "image": "langgenius/dify-api:fa195a47817cec769033dc504f7459fe190b7edb"
+    },
+    "api_websocket": {
+      "image": "langgenius/dify-api:fa195a47817cec769033dc504f7459fe190b7edb"
+    },
+    "web": {
+      "image": "langgenius/dify-web:fa195a47817cec769033dc504f7459fe190b7edb"
+    },
+    "agent_backend": {
+      "image": "langgenius/dify-agent-backend:fa195a47817cec769033dc504f7459fe190b7edb"
+    },
+    "local_sandbox": {
+      "image": "langgenius/dify-agent-local-sandbox:fa195a47817cec769033dc504f7459fe190b7edb"
+    }
+  }
+}

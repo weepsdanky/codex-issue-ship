@@ -1,5 +1,51 @@
 # Codex Issue Ship
 
+让一台自己的 Mac 或 Linux 主机持续评审开源项目的 Issue 和 PR，在自己的 fork 修复、验证、合并并发版。通用控制器在 [loops/](loops/)，实际运行的 [Dify Mac mini 脚本](examples/dify/) 单独收录。目标项目无需安装 Actions、开放 `pull_request_target` 或向 GitHub 上传模型凭据。
+
+## 一条命令启动
+
+先准备 Python 3.11+、Git、已登录的 GitHub CLI 和 Codex CLI。使用独立的控制器账户和持久目录。以下命令在 macOS 安装用户 LaunchAgent，在 Linux 安装 systemd 用户服务。保持用户会话和工具登录有效。
+
+```bash
+uvx --from 'git+https://github.com/weepsdanky/codex-issue-ship.git@v0.2.0' ship-loops --home ~/.ship-demo install langgenius/dify
+```
+
+默认只读，启动后会向 Codex 提交公开内容并消耗模型用量。长期运行建议用固定路径安装，避免清理 uv 缓存后后台服务找不到解释器。
+
+```bash
+uv tool install 'git+https://github.com/weepsdanky/codex-issue-ship.git@v0.2.0'
+ship-loops --home ~/.ship-demo status
+ship-loops --home ~/.ship-demo report --scheduled
+```
+
+在可信目录检出本仓库时，也可以直接用 `python3 -m loops` 代替 `ship-loops`。每个项目使用不同的空目录。不要在同一个目标上重复启用自动控制器。
+
+## 开启自动合并和发版
+
+以下示例适用于已有直接 fork、代码在 `src/`、测试在 `tests/`、只依赖 Python 标准库的项目。替换仓库、允许路径和真实测试命令。需要 Docker 正常运行、目标允许 squash 合并、当前账号有写权限。
+
+```bash
+ship-loops --home ~/.ship-myproject install ORG/PROJECT --target ME/PROJECT \
+  --mode auto --allow src/ --tests tests/ --image python:3.12-slim \
+  --test 'PYTHONPATH=/src python3 -B -m unittest discover -s tests -v' \
+  --release local
+```
+
+`auto` 会无人值守地向 fork 推送分支、创建 PR、合并并回帖。首次安装在本地登记基线。从下一次主分支更新起，测试通过后逐个递增版本，没有每日上限。默认只写本地标签。选择 `--release github` 还会向 fork 推送标签并创建正式 GitHub Release。需要启动应用时加 `--deploy /absolute/path/to/trusted-deploy`，由这个本机脚本更新应用并检查健康度。未配置时只验证代码和登记版本。
+
+| 循环 | 实现与频率 |
+|---|---|
+| 1 · 交付 | 每 5 分钟增量同步和评审，约每分钟挑选低风险项。Codex 独立写补丁和回归测试，先在旧版复现，再在新版及项目测试中通过，另一次 Codex 复核后发起 fork PR。按 SHA 合并并核对 Git tree 与父提交。 |
+| 2 · 社区 | 每 30 分钟检查已配置的源。X 可指定便宜模型初筛，Discord 需要授权 Bot，公开索引约每 6 小时刷新。 |
+| 3 · 复盘 | 每 6 小时核查最近 12 项自动交付，复跑回归和项目测试，生成工程规范与清理建议。发现回归后暂停。 |
+| 部署和日报 | 每 90 秒追踪目标分支第一父链，合并后主动检查。北京时间 09:30 结算 Issue、PR 和成功发布数，写入项目目录。 |
+
+[部署、手动运行、社区接入和恢复](docs/loops.md) · [Mac mini 运行实例与测试范围](examples/dify/README.md) · [Dify fork 已合并的 PR](https://github.com/weepsdanky/dify/pull/6)
+
+## 维护者打标签的工作流
+
+以下内容适用于原有 `issue-ship` 和 `ship.py`，与上述常驻服务分开运行。
+
 给 GitHub 项目接一条从需求到发布的工作流。维护者给 issue 打上 `codex-ready` 后，Codex 在独立 checkout 实现需求，控制程序检查改动范围、用 Docker 验收、创建 PR，并按配置合并、创建 GitHub Release、回到原帖通知。
 
 [真实需求](https://github.com/weepsdanky/codex-issue-ship/issues/1) · [已合并的 Dify fork PR](https://github.com/weepsdanky/dify/pull/2) · [Dify 接入指南](docs/dify.md) · [运行与排错](docs/operations.md)

@@ -1,0 +1,12 @@
+#!/bin/bash
+set -eu
+umask 077
+cd "$HOME/DifyShip"
+source bin/session
+case "$1" in
+deploy|issues|monitor|upstream|review|board|loop|reflect|feeds|scheduled|digest) ;;
+*) exit 1 ;;
+esac
+log="logs/$1.log"
+if [ -f "$log" ] && [ "$(stat -f%z "$log")" -gt 4194304 ]; then mv -f "$log" "$log.prev"; fi
+exec python3 -u "bin/$1.py" >>"$log" 2>&1
