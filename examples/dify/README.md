@@ -7,6 +7,8 @@
 | 增量镜像、分批评审 | upstream.py、review.py | 分别每 5 分钟 |
 | 独立实现和合并 | loop.py、author.py、validate.py | 每分钟，串行 |
 | 指定工单的草稿 PR | issues.py | 每 5 分钟 |
+| PR 增量测试 | prci.py | 每分钟检查所有开放 PR 的 head、base |
+| 凌晨全量 | nightly.py、guest_ci.sh | 每日 01:00，独立 Lima VM |
 | 部署 | deploy.py、local_ci.py | 合并后通知，同时每 90 秒轮询 |
 | 健康、看板 | monitor.py、board.py | 分别每 5 分钟、每分钟 |
 | 社区 | feeds.py、public_x.py、community.py | 每半小时，公开索引每 6 小时 |
@@ -22,11 +24,11 @@
 3. 按改动重建 API、Web 或其他组件，备份数据库，切换容器，验证版本标记、API 和页面。启动失败时尝试恢复前一版应用，数据库不自动降级。成功才登记本地 `mini-v0.1.N` 并回帖。首次安装单列。
 4. 定时复测与部署共用排他锁。日报和状态页显示最近的 CI 结果、测试数和告警。日常归档保存在 `~/DifyShip/reports/YYYY-MM-DD.md`。另有管理端的 Codex 定时任务通过 SSH 读取报告。
 
-这个实例执行面向当前修改范围的本地测试。没有复刻上游完整分片、外部 E2E、数据库兼容矩阵、向第三方发布、打标签或清理过期 PR 等全部 GitHub 工作流。人工合入其他模块前仍需运行相应的项目检查。对任何主分支更新，尤其是 Dockerfile、Compose 和迁移，维护者都应在合并前审查。
+[本地 CI 清单及安装方法](CI.md)列出了 PR 选择规则、数据库兼容矩阵、浏览器分片、日志和覆盖边界。外部服务和平台相关的任务需要单独配置。维护者在人工合并前仍需审查 Dockerfile、Compose、工作流和迁移。
 
 ## 操作已安装的 Mac mini
 
-双击桌面「Dify 本地 CI.command」可选当前版本复测、检查主分支并部署、状态、日报、复盘、同步评审。也可以从本机终端执行。
+双击桌面「Dify 本地 CI.command」可选当前版本复测、检查主分支并部署、状态、日报、复盘、同步评审、重跑 PR、启动全量或打开日志。也可以从本机终端执行。
 
 ```bash
 cd ~/DifyShip

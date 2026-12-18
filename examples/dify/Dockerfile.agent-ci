@@ -1,0 +1,4 @@
+FROM langgenius/dify-agent-backend:fa195a47817cec769033dc504f7459fe190b7edb
+USER root
+COPY dify-agent/ /tmp/build/
+RUN cd /tmp/build && UV_HTTP_RETRIES=5 uv export --frozen --only-dev --no-emit-project --no-hashes > /tmp/dev && uv pip install --python /app/api/.venv/bin/python --no-cache -r /tmp/dev

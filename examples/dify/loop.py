@@ -209,7 +209,18 @@ def advance(db, j):
                 not any(r["state"] == "CHANGES_REQUESTED" for r in api(path + "/reviews")),
                 "Changes requested",
             )
+            import prci
+
+            require(ship.ref(TARGET, "main") == j["base"], "Base moved before CI")
+            result = prci.ensure(j["pr"], head, j["base"])
+            if result["phase"] == "error":
+                return
+            require(result["phase"] == "success" and result.get("posted"), "Local incremental CI failed")
             statuses = api("/commits/" + head + "/status")["statuses"]
+            require(
+                any(s["context"] == prci.CONTEXT and s["state"] == "success" for s in statuses),
+                "Missing incremental CI status",
+            )
             require(
                 any(s["context"] == "dify-mini/regression" and s["state"] == "success" for s in statuses),
                 "Missing controller check",

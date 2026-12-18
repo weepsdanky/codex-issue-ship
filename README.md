@@ -40,7 +40,7 @@ ship-loops --home ~/.ship-myproject install ORG/PROJECT --target ME/PROJECT \
 | 3 · 复盘 | 每 6 小时核查最近 12 项自动交付，复跑回归和项目测试，生成工程规范与清理建议。发现回归后暂停。 |
 | 部署和日报 | 每 90 秒追踪目标分支第一父链，合并后主动检查。北京时间 09:30 结算 Issue、PR 和成功发布数，写入项目目录。 |
 
-[部署、手动运行、社区接入和恢复](docs/loops.md) · [Mac mini 运行实例与测试范围](examples/dify/README.md) · [Dify fork 已合并的 PR](https://github.com/weepsdanky/dify/pull/6)
+[部署、手动运行、社区接入和恢复](docs/loops.md) · [Mac mini 运行实例与测试范围](examples/dify/README.md) · [PR 增量与夜间数据库和浏览器测试](examples/dify/CI.md) · [Dify fork 已合并的 PR](https://github.com/weepsdanky/dify/pull/6)
 
 ## 维护者打标签的工作流
 

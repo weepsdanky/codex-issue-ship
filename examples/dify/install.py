@@ -10,6 +10,8 @@ domain = f"gui/{os.getuid()}"
 (root / "bin/launch").chmod(0o700)
 for role, secs in [
     ("deploy", 90),
+    ("prci", 60),
+    ("nightly", 86400),
     ("scheduled", 21600),
     ("digest", 300),
     ("issues", 300),
@@ -32,6 +34,12 @@ for role, secs in [
         StandardErrorPath=str(root / "logs/launch.err"),
         ProcessType="Background",
     )
+    if role == "nightly":
+        del spec["StartInterval"]
+        spec["StartCalendarInterval"] = {"Hour": 1, "Minute": 0}
+        spec["ProcessType"] = "Standard"
+    if role == "prci":
+        spec["ProcessType"] = "Standard"
     if (
         job.exists()
         and plistlib.loads(job.read_bytes()) == spec

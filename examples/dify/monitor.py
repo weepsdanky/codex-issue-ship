@@ -53,6 +53,16 @@ def status():
             or any(str(s.get(k, "")).startswith("error") for k in ("x", "discord", "reddit"))
         ):
             problems.append("Agent " + key + " 异常")
+    prci = d.read("prci.json", {})
+    nightly = d.read("nightly.json", {})
+    if age(prci) > 1800 or prci.get("phase") == "attention":
+        problems.append("PR 增量检查异常")
+    if nightly and (
+        nightly["phase"] in ("error", "attention")
+        or age(nightly) > 90000
+        or (nightly["phase"] == "running" and age(nightly) > 3600)
+    ):
+        problems.append("凌晨全量测试需检查")
     if (d.STATE / "hold").exists() or (d.STATE / "pause").exists():
         problems.append("自动合并已暂停")
     free = round(shutil.disk_usage(d.HOME).free / 1024**3, 1)
@@ -67,6 +77,8 @@ def status():
         fetched_main=target,
         deploy=dep,
         ci=d.read("ci.json", {}),
+        prci=prci,
+        nightly={k: nightly[k] for k in ("at", "phase", "started", "sha") if k in nightly},
         issues=issue,
         free_GiB=free,
         alerts=problems,
@@ -97,7 +109,7 @@ def render(data):
         "attention": "有任务需处理",
     }
 
-    state.update(passed="通过", failed="失败")
+    state.update(passed="通过", failed="失败", running="运行中")
 
     def phase(k):
         obj = data[k]
@@ -113,6 +125,7 @@ nav a{{display:inline-block;margin-right:1.4em}}nav a:first-child{{background:#1
 <p>当前提交 {data["sha"][:12]}　·　最近获取的 main {data["fetched_main"][:12]}　·　可用 {data["free_GiB"]} GiB</p>
 <p>部署 {phase("deploy")}　/　Codex 工单 {phase("issues")}　/　应用检测 {esc(data["probe"])}</p>
 <p>本地 CI {phase("ci")} · {len(data["ci"].get("regressions", []))} 条回归用例 · 桌面「Dify 本地 CI.command」可手动重跑</p>
+<p>PR 增量 {phase("prci")} · 全量 {phase("nightly")} · 每日 01:00</p>
 <h2>最近部署</h2><table><tr><th>本地版本</th><th>时间</th><th>提交</th><th>变更</th></tr>{rows}</table>
 <p>每 5 分钟更新。日志与历史记录位于 ~/DifyShip 。</p></html>"""
     tmp = d.STATE / "page.tmp"

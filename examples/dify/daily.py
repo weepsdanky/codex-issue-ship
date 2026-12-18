@@ -186,6 +186,9 @@ def report(db, start, end, history):
             if x.get("version"):
                 label += " · " + safe(x["version"])
             lines.append(f"- [#{n}]({UP}/{kind}/{n}) {safe(x['title'])} · {label}")
+    import ci_report
+
+    lines += ci_report.lines(start, end)
     ci = d.read("ci.json", {})
     health = d.read("health.json", {})
     lines += [
