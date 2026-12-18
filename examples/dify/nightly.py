@@ -215,6 +215,29 @@ def results(log):
 
 
 def execute(task, seconds, log):
+    # Heavy web jobs share a 6 GiB guest with the offline PR containers.
+    if task.split()[0] in {
+        "e2e-build",
+        "web-deps",
+        "web-unit",
+        "web-browser",
+        "chromium",
+        "webkit",
+        "accessibility",
+        "external",
+        "ui",
+        "docs",
+        "ts-style",
+        "web-style",
+        "web-knip",
+    }:
+        with (d.STATE / "web-ci.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            return run_task(task, seconds, log)
+    return run_task(task, seconds, log)
+
+
+def run_task(task, seconds, log):
     cmd = vm_args(
         "bash",
         "-c",
@@ -236,6 +259,12 @@ def complete(row):
 
 
 def incremental(group, root, files):
+    with (d.STATE / "web-ci.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return run_incremental(group, root, files)
+
+
+def run_incremental(group, root, files):
     """Send only tracked files over stdin. No test code runs in the guest shell."""
 
     boot()
@@ -292,7 +321,21 @@ def incremental(group, root, files):
             capture_output=True,
             timeout=1150,
         )
+        if not result.returncode:
+            raw = re.sub(r"\x1b\[[0-9;]*m", "", result.stdout.decode(errors="replace"))
+            counts = re.findall(r"(?m)^\s*Tests\s+(\d+) passed", raw)
+            if counts:
+                print("Incremental", group, "tests passed by command:", ",".join(counts), flush=True)
         if result.returncode:
+            # Only keep bounded, non-executable diagnostics on the operator machine.
+            tail = (result.stdout[-64000:] + result.stderr[-64000:]).decode(errors="replace")
+            safe = re.sub(r"\x1b\[[0-9;]*m", "", tail)
+            safe = "".join(c for c in safe if c.isprintable() or c in "\n\t")
+            folder = d.HOME / "logs" / "incremental"
+            folder.mkdir(exist_ok=True, parents=True)
+            for old in sorted(folder.glob("failure-*.log"))[:-19]:
+                old.unlink(missing_ok=True)
+            (folder / f"failure-{time.time_ns()}.log").write_text(safe)
             raise RuntimeError("container-exit-" + str(result.returncode))
 
 
@@ -303,7 +346,10 @@ def main(manual=False):
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            return
+            if manual:
+                return
+            # launchd delivers a calendar event only once. Wait for a repair using the VM.
+            fcntl.flock(lock, fcntl.LOCK_EX)
         today = dt.datetime.now(ZoneInfo("Asia/Shanghai"))
         day = today.date().isoformat()
         key = "nightly-" + day + ".json"
@@ -325,7 +371,7 @@ def main(manual=False):
             jobs={name: dict(status="waiting") for name, _ in JOBS},
         )
 
-        if old and old.get("phase") in ("attention", "passed") and manual:
+        if old and ((old.get("phase") in ("attention", "passed") and manual) or old.get("sha") != sha):
             d.save(f"nightly-history-{day}-{int(time.time())}.json", old)
         resume = not manual and old.get("sha") == sha and old.get("phase") in ("running", "error")
         if resume:
@@ -357,7 +403,11 @@ def main(manual=False):
                 resume = (
                     sp.run(
                         vm_args(
-                            "bash", "-c", 'test "$(git -C ~/work log -1 --format=%s)" = "$1"', "verify", sha
+                            "bash",
+                            "-c",
+                            'test "$(git -C ~/work log -1 --format=%s)" = "$1" && git -C ~/work diff --quiet HEAD',
+                            "verify",
+                            sha,
                         ),
                         timeout=30,
                     ).returncode

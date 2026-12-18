@@ -79,4 +79,37 @@ def lines(start, end):
             out.append(
                 f"| {task} | {LABEL[item['status']]} | {item.get('seconds', '—')} | {summary or '—'} | {item.get('reason', item.get('log', '—'))} |"
             )
+    out.extend(["", "## 全量 CI 自动修复", ""])
+    phases = {
+        "queued": "待复现",
+        "reproduced": "已复现",
+        "diagnosed": "已分析",
+        "pushing": "正在推送",
+        "pushed": "待开 PR",
+        "pr": "复测中",
+        "adopted": "已接管",
+        "verified": "待合并",
+        "merged": "等待部署",
+        "live": "已上线",
+        "held": "需检查",
+        "flaky": "复测未复现",
+        "superseded": "基线已变化",
+        "unconfigured": "缺凭据",
+    }
+    pending = []
+    for path in sorted(d.STATE.glob("repair-????????????????.json")):
+        j = d.read(path.name)
+        if not start <= dt.datetime.fromisoformat(j["at"]) < end:
+            continue
+        cols = [j["task"], phases.get(j["phase"], "进行中"), j.get("summary") or j["observed"]]
+        if j.get("rerun"):
+            cols.append("复测 " + j["rerun"])
+        if j.get("pr"):
+            cols.append(f"[#{int(j['pr'])}](https://github.com/weepsdanky/dify/pull/{int(j['pr'])})")
+        if j.get("version"):
+            cols.append(j["version"])
+        if j.get("reason") and j["phase"] == "held":
+            cols.append(j["reason"])
+        pending.append("- " + " · ".join(cols))
+    out.extend(pending or ["本期无修复状态变化。"])
     return out

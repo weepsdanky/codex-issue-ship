@@ -65,8 +65,8 @@ case "$task" in
     done
     git restore -- web/next.config.ts web/package.json docker/docker-compose.middleware.yaml
     trap 'git -C "$HOME/work" restore -- web/next.config.ts web/package.json docker/docker-compose.middleware.yaml' EXIT
-    sed -i 's/"build": "next build"/"build": "next build --webpack"/' web/package.json
-    grep -q '"build": "next build --webpack"' web/package.json
+    sed -i 's/"build": "next build"/"build": "env -u NEXT_PUBLIC_API_PREFIX -u NEXT_PUBLIC_PUBLIC_API_PREFIX -u NEXT_PUBLIC_ENABLE_AGENT_V2 next build --webpack"/' web/package.json
+    grep -q '"build": "env -u NEXT_PUBLIC_API_PREFIX -u NEXT_PUBLIC_PUBLIC_API_PREFIX -u NEXT_PUBLIC_ENABLE_AGENT_V2 next build --webpack"' web/package.json
     sed -i '/^const nextConfig: NextConfig = {/a\  experimental: { cpus: 1, webpackBuildWorker: true, webpackMemoryOptimizations: true },' web/next.config.ts
     if [[ -n "${HTTPS_PROXY:-}" && "$HTTPS_PROXY" != *@* && "${HTTP_PROXY:-}" != *@* ]]; then
       # Only propagate a credential-free proxy to the plugin installer inside the VM.

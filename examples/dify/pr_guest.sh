@@ -4,7 +4,7 @@ set -euo pipefail
 test "$(hostname -s)" = lima-dify-ci
 test -z "${DOCKER_HOST:-}"
 cd "$HOME/work"
-opt=(--rm --network none --cap-drop ALL --security-opt=no-new-privileges --read-only --memory=1700m --cpus=2 --pids-limit=128 -u 65534:65534 --tmpfs /tmp:rw,exec,nosuid,size=800m,mode=1777 -e HOME=/tmp -e CI=true -i)
+opt=(--rm --network none --cap-drop ALL --security-opt=no-new-privileges --read-only --memory=3500m --cpus=4 --pids-limit=128 -u 65534:65534 --tmpfs /tmp:rw,exec,nosuid,size=800m,mode=1777 -e HOME=/tmp -e CI=true -i)
 case "$1" in
   web)
     for dir in node_modules web/node_modules cli/node_modules packages/*/node_modules e2e/node_modules sdks/nodejs-client/node_modules;do
@@ -54,7 +54,7 @@ docker run --name "$container" "${opt[@]}" --entrypoint bash node:24-bookworm-sl
           done
           if (( ${#specs[@]} )); then (cd web && vp test run --project unit --maxWorkers=1 "${specs[@]}"); fi
           if (( ${#sources[@]} )); then
-            (cd web && vp test related --run --project unit --maxWorkers=1 "${sources[@]}")
+            (cd web && vp test related --run --project unit --silent=passed-only --maxWorkers=2 "${sources[@]}")
           fi
         else
           (cd web && vp test run --project unit --maxWorkers=1 --reporter=minimal)

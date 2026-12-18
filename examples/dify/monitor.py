@@ -57,6 +57,11 @@ def status():
     nightly = d.read("nightly.json", {})
     if age(prci) > 1800 or prci.get("phase") == "attention":
         problems.append("PR 增量检查异常")
+    repair = d.read("repair.json", {})
+    if repair and (
+        age(repair) > (14400 if repair["phase"] == "running" else 600) or repair["phase"] == "attention"
+    ):
+        problems.append("全量 CI 自动修复需检查")
     if nightly and (
         nightly["phase"] in ("error", "attention")
         or age(nightly) > 90000
@@ -78,6 +83,7 @@ def status():
         deploy=dep,
         ci=d.read("ci.json", {}),
         prci=prci,
+        repair=repair,
         nightly={k: nightly[k] for k in ("at", "phase", "started", "sha") if k in nightly},
         issues=issue,
         free_GiB=free,
@@ -109,7 +115,9 @@ def render(data):
         "attention": "有任务需处理",
     }
 
-    state.update(passed="通过", failed="失败", running="运行中")
+    state.update(
+        passed="通过", failed="失败", running="运行中", idle="空闲", waiting="等待资源", paused="暂停"
+    )
 
     def phase(k):
         obj = data[k]
@@ -126,6 +134,7 @@ nav a{{display:inline-block;margin-right:1.4em}}nav a:first-child{{background:#1
 <p>部署 {phase("deploy")}　/　Codex 工单 {phase("issues")}　/　应用检测 {esc(data["probe"])}</p>
 <p>本地 CI {phase("ci")} · {len(data["ci"].get("regressions", []))} 条回归用例 · 桌面「Dify 本地 CI.command」可手动重跑</p>
 <p>PR 增量 {phase("prci")} · 全量 {phase("nightly")} · 每日 01:00</p>
+<p>全量 CI 自动修复 {phase("repair")} · 待处理 {data["repair"].get("pending", 0)} 项</p>
 <h2>最近部署</h2><table><tr><th>本地版本</th><th>时间</th><th>提交</th><th>变更</th></tr>{rows}</table>
 <p>每 5 分钟更新。日志与历史记录位于 ~/DifyShip 。</p></html>"""
     tmp = d.STATE / "page.tmp"

@@ -12,6 +12,7 @@ for role, secs in [
     ("deploy", 90),
     ("prci", 60),
     ("nightly", 86400),
+    ("repair", 120),
     ("scheduled", 21600),
     ("digest", 300),
     ("issues", 300),

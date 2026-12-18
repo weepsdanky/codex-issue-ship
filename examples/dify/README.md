@@ -9,6 +9,7 @@
 | 指定工单的草稿 PR | issues.py | 每 5 分钟 |
 | PR 增量测试 | prci.py | 每分钟检查所有开放 PR 的 head、base |
 | 凌晨全量 | nightly.py、guest_ci.sh | 每日 01:00，独立 Lima VM |
+| [夜间失败修复](CI.md#夜间失败自动修复) | repair.py、web_stage.py | 每 2 分钟检查，复现、独立审查、PR、复测、合并、核对版本 |
 | 部署 | deploy.py、local_ci.py | 合并后通知，同时每 90 秒轮询 |
 | 健康、看板 | monitor.py、board.py | 分别每 5 分钟、每分钟 |
 | 社区 | feeds.py、public_x.py、community.py | 每半小时，公开索引每 6 小时 |

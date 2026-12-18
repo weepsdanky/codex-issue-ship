@@ -166,6 +166,23 @@ def python_layer(changed, sha, previous):
     return paths
 
 
+def web_candidate(tree):
+    proof = read("web-proof-" + tree + ".json", {})
+    if not proof:
+        return None
+    image = proof["image"]
+    if proof["tree"] != tree or not re.fullmatch("sha256:[0-9a-f]{64}", image):
+        raise RuntimeError("Invalid web image proof")
+    if (
+        run(
+            "docker", "image", "inspect", "--format", '{{index .Config.Labels "local.difyship.tree"}}', image
+        ).strip()
+        != tree
+    ):
+        raise RuntimeError("Mismatched web image")
+    return image
+
+
 def stage(sha, last):
     folder = REL / sha
     if not (folder / "docker/docker-compose.yaml").exists():
@@ -190,6 +207,12 @@ def stage(sha, last):
                 if impacted(kind, changed):
                     previous = image
                     image = f"difyship-{kind}:{sha}"
+                    if kind == "web":
+                        built = web_candidate(git("rev-parse", sha + "^{tree}"))
+                        if built:
+                            run("docker", "tag", built, image)
+                            services["web"] = {"image": image, "environment": {"COMMIT_SHA": sha}}
+                            continue
                     files = python_layer(changed, sha, previous) if kind == "api" else None
                     if files:
                         with tempfile.TemporaryDirectory(dir=HOME) as isolated:
