@@ -20,6 +20,7 @@ LABEL = {
     "pending": "等待检查",
     "waiting": "未运行",
     "attention": "需检查",
+    "interrupted": "已中断，基线已更换",
 }
 
 
@@ -60,7 +61,17 @@ def lines(start, end):
                 "",
                 "，".join(
                     f"{LABEL[s]} {counts[s]}"
-                    for s in ("passed", "failed", "timeout", "blocked", "unconfigured", "running", "waiting")
+                    for s in (
+                        "passed",
+                        "failed",
+                        "timeout",
+                        "blocked",
+                        "unconfigured",
+                        "running",
+                        "waiting",
+                        "interrupted",
+                    )
+                    if s != "interrupted" or counts[s]
                 )
                 + "。",
                 "",
@@ -101,7 +112,13 @@ def lines(start, end):
         j = d.read(path.name)
         if not start <= dt.datetime.fromisoformat(j["at"]) < end:
             continue
-        cols = [j["task"], phases.get(j["phase"], "进行中"), j.get("summary") or j["observed"]]
+        cols = [
+            j["task"],
+            phases.get(j["phase"], "进行中"),
+            j.get("summary") or LABEL.get(j["observed"], j["observed"]),
+        ]
+        if cols[-1] == cols[1]:
+            cols.pop()
         if j.get("rerun"):
             cols.append("复测 " + j["rerun"])
         if j.get("pr"):

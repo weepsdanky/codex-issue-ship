@@ -490,6 +490,10 @@ def advance(j):
         status(j, "success")
         save(j, "verified")
     if j["phase"] == "verified":
+        # Avoid holding the shared merge lock while another process runs a long test.
+        current = d.read(f"pr-{j['pr']}-{j['head']}-{j['base']}.json", {})
+        if current.get("phase") == "pending" and not current.get("posted"):
+            return
         with (d.STATE / "loop.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             gate(j)

@@ -13,6 +13,9 @@ import nightly
 
 RECIPE = b"""FROM node:24-bookworm-slim
 WORKDIR /app
+ENV MARKETPLACE_API_URL=https://marketplace.dify.ai MARKETPLACE_URL=https://marketplace.dify.ai
+ENV CONSOLE_API_URL=http://127.0.0.1:5001 APP_API_URL=http://127.0.0.1:5001 TZ=UTC
+EXPOSE 3000
 ENV NODE_ENV=production DEPLOY_ENV=PRODUCTION PORT=3000 HOSTNAME=0.0.0.0 NEXT_TELEMETRY_DISABLED=1
 COPY --chown=1001:1001 web/.next/standalone/ ./targets/next/
 COPY --chmod=755 web/docker/entrypoint.sh ./entrypoint.sh

@@ -310,5 +310,9 @@ def main(db):
 
 if __name__ == "__main__":
     with (d.STATE / "loop.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            # A nightly repair is checking its merge. Retry on the next launchd tick.
+            raise SystemExit
         main(u.connect())

@@ -372,6 +372,11 @@ def main(manual=False):
         )
 
         if old and ((old.get("phase") in ("attention", "passed") and manual) or old.get("sha") != sha):
+            if old.get("phase") == "running":
+                old["phase"] = "interrupted"
+                for stopped in old["jobs"].values():
+                    if stopped["status"] == "running":
+                        stopped["status"] = "interrupted"
             d.save(f"nightly-history-{day}-{int(time.time())}.json", old)
         resume = not manual and old.get("sha") == sha and old.get("phase") in ("running", "error")
         if resume:
