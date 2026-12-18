@@ -216,6 +216,7 @@ def advance(db, j):
             if result["phase"] == "error":
                 return
             require(result["phase"] == "success" and result.get("posted"), "Local incremental CI failed")
+            require(not result.get("merge", "").startswith("local-tree:"), "Waiting for GitHub merge preview")
             statuses = api("/commits/" + head + "/status")["statuses"]
             require(
                 any(s["context"] == prci.CONTEXT and s["state"] == "success" for s in statuses),

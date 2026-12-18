@@ -44,6 +44,36 @@ def git(*args, env=None):
     )
 
 
+def local_tree(num, head, base, previous, env):
+    """A stale GitHub preview can lag main. Only handle a single commit on a proven ancestor."""
+    if len(previous) != 2 or previous[1] != head or not SHA.fullmatch(previous[0]):
+        raise RuntimeError("merge-ref-moved")
+    branch = f"refs/ci/head-{int(num)}"
+    git(
+        "fetch",
+        "-q",
+        "--no-tags",
+        "--depth=2",
+        "https://github.com/" + TARGET + ".git",
+        f"+refs/pull/{int(num)}/head:{branch}",
+    )
+    if git("rev-parse", branch, env=env) != head:
+        raise RuntimeError("merge-ref-moved")
+    parents = [
+        line[7:]
+        for line in git("cat-file", "-p", head, env=env).split("\n\n")[0].splitlines()
+        if line.startswith("parent ")
+    ]
+    if len(parents) != 1 or git("merge-base", "--all", head, base, env=env) != parents[0]:
+        raise RuntimeError("merge-ref-moved")
+    git("merge-base", "--is-ancestor", previous[0], base, env=env)
+    # merge-tree exits nonzero on any conflict. Never run a merge driver from PR configuration.
+    tree = git("merge-tree", "--write-tree", base, head, env=env)
+    if not SHA.fullmatch(tree):
+        raise RuntimeError("merge-ref-moved")
+    return tree
+
+
 def materialize(num, head, base, root):
     CACHE.mkdir(parents=True, exist_ok=True)
     if not (CACHE / ".git").exists():
@@ -69,8 +99,7 @@ def materialize(num, head, base, root):
             "https://github.com/" + TARGET + ".git",
             f"+refs/pull/{num}/merge:{ref}",
         )
-    if parents() != [base, head]:
-        raise RuntimeError("merge-ref-moved")
+    preview = parents()
     env = dict(
         os.environ,
         GIT_ALTERNATE_OBJECT_DIRECTORIES=str(d.SRC / ".git/objects"),
@@ -80,10 +109,13 @@ def materialize(num, head, base, root):
         git("cat-file", "-e", base + "^{tree}", env=env)
     except sp.CalledProcessError:
         git("fetch", "-q", "--depth=1", "--no-tags", "https://github.com/" + TARGET + ".git", base)
+    local = preview != [base, head]
+    if local:
+        ref = local_tree(num, head, base, preview, env)
     files = git("diff", "--no-renames", "--name-only", "-z", base, ref, env=env).rstrip("\0").split("\0")
     git("read-tree", ref, env=env)
     git("checkout-index", "-a", "--prefix=" + str(root) + "/", env=env)
-    return files, git("rev-parse", ref)
+    return files, ("local-tree:" + ref if local else git("rev-parse", ref))
 
 
 def plan(files):
@@ -296,7 +328,7 @@ def ensure(num, head, base, force=False):
             row["phase"],
             "PR #"
             + str(num)
-            + " on "
+            + (" local merge on " if row.get("merge", "").startswith("local-tree:") else " on ")
             + base[:9]
             + " "
             + ", ".join(k + "=" + v for k, v in row["checks"].items()),

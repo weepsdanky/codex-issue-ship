@@ -124,3 +124,42 @@ class LocalCITest(unittest.TestCase):
             self.assertEqual(nightly.complete({"jobs": {"x": {"status": status}}}), "attention")
         with self.assertRaises(ValueError):
             prci.ensure(1, "x", "a" * 40)
+
+    def test_local_tree_requires_same_head_and_ancestor_and_clean_merge(self):
+        import subprocess as sp
+
+        cache = d.HOME / "cache"
+        cache.mkdir()
+        with patch.object(prci, "CACHE", cache):
+            git = prci.git
+            git("init", "-q", "-b", "main")
+            git("config", "user.name", "CI")
+            git("config", "user.email", "ci@example.invalid")
+            git("config", "core.hooksPath", "/dev/null")
+
+            def commit(file, content):
+                (cache / file).write_text(content)
+                git("add", file)
+                git("commit", "-qm", "test")
+                return git("rev-parse", "HEAD")
+
+            old = commit("x", "base")
+            git("checkout", "-qb", "patch")
+            head = commit("x", "patch")
+            git("update-ref", "refs/ci/head-1", head)
+            git("checkout", "-q", "main")
+            base = commit("other", "new")
+
+            def cached(*args, **kw):
+                if args[0] != "fetch":
+                    return git(*args, **kw)
+
+            with patch.object(prci, "git", side_effect=cached):
+                tree = prci.local_tree(1, head, base, [old, head], None)
+                self.assertEqual(git("show", tree + ":x"), "patch")
+                self.assertEqual(git("show", tree + ":other"), "new")
+                with self.assertRaises(RuntimeError):
+                    prci.local_tree(1, head, base, [old, old], None)
+                conflict = commit("x", "different")
+                with self.assertRaises(sp.CalledProcessError):
+                    prci.local_tree(1, head, conflict, [old, head], None)

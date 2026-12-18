@@ -35,6 +35,8 @@ def lines(start, end):
         summary = "、".join(k + (" ✓" if v == "pass" else " ×") for k, v in r["checks"].items())
         if not summary:
             summary = r.get("error", "等待执行")
+        if r.get("merge", "").startswith("local-tree:"):
+            summary += "（本地计算合并结果）"
         if any(x["pr"] == r["pr"] and x["head"] == r["head"] and x["at"] > r["at"] for x in entries):
             summary += "（同一提交已在更新的基线上复测）"
         out.append(
