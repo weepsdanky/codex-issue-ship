@@ -70,6 +70,15 @@ class LocalCITest(unittest.TestCase):
             self.assertNotIn("base=main", get.call_args.args[0])
             self.assertEqual(check.call_args.args, (101, "a" * 40, "b" * 40))
 
+    def test_large_guest_jobs_share_the_pr_and_release_lock(self):
+        with patch.object(nightly.fcntl, "flock") as lock, patch.object(nightly, "run_task") as run:
+            for task in ("pg-containers 15", "mysql-containers 8.4", "web-unit 1", "api-unit 1", "vdb qdrant"):
+                lock.reset_mock()
+                nightly.execute(task, 600, d.HOME / "out")
+                lock.assert_called_once()
+                self.assertEqual(lock.call_args.args[0].name, str(d.STATE / "web-ci.lock"))
+                run.assert_called_with(task, 600, d.HOME / "out")
+
     def test_matrix_and_dependencies(self):
         jobs = dict(nightly.JOBS)
         self.assertEqual(len(jobs), len(nightly.JOBS))

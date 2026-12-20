@@ -261,8 +261,15 @@ def results(log):
 
 
 def execute(task, seconds, log):
-    # Heavy web jobs share a 6 GiB guest with the offline PR containers.
+    # Database fixtures and web builds can each consume most of the 6 GiB VM.
     if task.split()[0] in {
+        "pg-containers",
+        "mysql-containers",
+        "api-unit",
+        "api-integration",
+        "knowledge-vectors",
+        "vdb",
+        "sandbox-integration",
         "e2e-build",
         "web-deps",
         "web-unit",

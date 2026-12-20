@@ -67,7 +67,12 @@ docker run --label local.difyship.pr=true --name "$container" "${opt[@]}" --entr
           done
           if (( ${#specs[@]} )); then (cd web && vp test run --project unit --maxWorkers=1 "${specs[@]}"); fi
           if (( ${#sources[@]} )); then
-            (cd web && vp test related --run --project unit --silent=passed-only --maxWorkers=2 "${sources[@]}")
+            # Shared utilities can reach over a thousand specs on the small VM.
+            workers=2
+            for src in "${sources[@]}"; do
+              if [[ $src == ./utils/* ]]; then workers=1; fi
+            done
+            (cd web && vp test related --run --project unit --silent=passed-only --maxWorkers="$workers" "${sources[@]}")
           fi
         else
           (cd web && vp test run --project unit --maxWorkers=1 --reporter=minimal)
