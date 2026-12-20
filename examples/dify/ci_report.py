@@ -20,7 +20,7 @@ LABEL = {
     "pending": "等待检查",
     "waiting": "未运行",
     "attention": "需检查",
-    "interrupted": "已中断，基线已更换",
+    "interrupted": "已中断",
 }
 
 
@@ -35,6 +35,8 @@ def lines(start, end):
         summary = "、".join(k + (" ✓" if v == "pass" else " ×") for k, v in r["checks"].items())
         if not summary:
             summary = r.get("error", "等待执行")
+        if r.get("error") and r["checks"]:
+            summary += "（" + r["error"] + "）"
         if r.get("merge", "").startswith("local-tree:"):
             summary += "（本地计算合并结果）"
         if any(x["pr"] == r["pr"] and x["head"] == r["head"] and x["at"] > r["at"] for x in entries):
@@ -57,6 +59,12 @@ def lines(start, end):
         out.append("本期暂无全量记录，未确认通过。")
     for r in sorted(reports, key=lambda r: r["started"]):
         counts = Counter(j["status"] for j in r["jobs"].values())
+        if "guest_start_GiB" in r:
+            end_free = r.get("guest_end_GiB")
+            after = f"结束清理后 {end_free} GiB" if end_free is not None else "尚未确认结束清理"
+            out.append(f"CI 虚拟机可用空间 · 开始 {r['guest_start_GiB']} GiB · {after}。")
+        if r.get("error"):
+            out.append(f"执行环境异常 · {r['error']}。")
         out.extend(
             [
                 f"开始 {r['started'][:19]} · `{r['sha'][:12]}` · {LABEL[r['phase']]} · 已用 {r['seconds'] // 60} 分钟。",

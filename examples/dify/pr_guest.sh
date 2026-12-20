@@ -27,8 +27,8 @@ case "$1" in
   *) exit 64 ;;
 esac
 container="pr-ci-$$"
-trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
-docker run --name "$container" "${opt[@]}" --entrypoint bash "$image" -e -o pipefail -c '
+trap 'docker rm -fv "$container" >/dev/null 2>&1 || true' EXIT
+docker run --label local.difyship.pr=true --name "$container" "${opt[@]}" --entrypoint bash "$image" -e -o pipefail -c '
   mkdir /tmp/repo
   cd /tmp/repo
   tar xf - --no-same-owner

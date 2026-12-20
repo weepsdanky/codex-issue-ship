@@ -58,6 +58,7 @@ cleanup(){
 # Keep the source fingerprint identical in setup.ts and all browser shards.
 case "$task" in
   e2e-build|chromium|webkit|accessibility|external)
+    export COMPOSE_PROJECT_NAME=dify-ci-e2e
     # The compose init container creates root-owned files. Only fix the four
     # disposable paths reset by e2e/scripts/setup.ts on the dedicated guest.
     for data in docker/volumes/{db/data,plugin_daemon,redis/data,weaviate}; do
@@ -193,7 +194,7 @@ case "$task" in
     pnpm run ci ;;
   web-unit) cd web; vp test run --project unit --reporter=minimal --maxWorkers=2 --shard="$arg/4" ;;
   web-browser) cd web; vp test run --project browser --silent=passed-only --maxWorkers=2 --shard="$arg/2" ;;
-  ui) cd packages/dify-ui; vp test run --project unit --silent=passed-only; vp run test:visual; vp pack; git diff --exit-code -- package.json ;;
+  ui) cd packages/dify-ui; vp test run --project unit --browser.trace=off --silent=passed-only; vp run test:visual -- --browser.trace=off; vp pack; git diff --exit-code -- package.json ;;
   docs) cd packages/dify-ui-docs; vp test run; vp build; vp run test:static; vp run export:package-docs ;;
   web-knip)
     failed=0
@@ -232,14 +233,6 @@ case "$task" in
     test -n "${E2E_MODEL_PROVIDER_CREDENTIALS_JSON:-}" || exit 78
     cd e2e; vp run e2e:post-merge ;;
   vdb)
-    # Keep pre-existing guest images. Release the newly pulled VDB layers after each backend.
-    before=$(mktemp)
-    docker image ls -q --no-trunc | sort -u > "$before"
-    release_vdb(){
-      while read -r id; do docker image rm "$id" || true; done < <(comm -13 "$before" <(docker image ls -q --no-trunc | sort -u))
-      rm -f "$before"
-    }
-    trap release_vdb EXIT
     uv run --no-sync --project api pytest --start-vdb --vdb-services "$arg" --timeout 180 "api/providers/vdb/vdb-${3:-$arg}/tests/e2e_tests" ;;
   *) exit 64 ;;
 esac

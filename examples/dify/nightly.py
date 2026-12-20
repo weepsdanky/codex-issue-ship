@@ -1,5 +1,6 @@
 """Full trusted-main suite in a separate VM. No host Docker socket, credentials or home mounts."""
 
+from contextlib import contextmanager
 import datetime as dt
 import fcntl
 import os
@@ -171,8 +172,43 @@ IMPORT_SNAPSHOT = """
     """
 
 
-def prepare(sha):
+class WorkerError(RuntimeError):
+    """Infrastructure failure, never evidence for a code repair."""
+
+
+def guard(action, *args, log=None, timeout=180):
+    cmd = vm_args("bash", "-c", 'exec sudo -n -H -u "$USER" python3 - "$@"', "guard", action, *args)
+    with Path(__file__).with_name("guest_guard.py").open("rb") as src:
+        result = sp.run(cmd, stdin=src, stdout=log or sp.PIPE, stderr=sp.STDOUT, timeout=timeout)
+    if result.returncode == 75:
+        raise WorkerError("guest-disk")
+    if result.returncode in (76, 255) or (action != "run" and result.returncode):
+        if result.stdout:
+            print(result.stdout[-500:].decode(errors="replace"), flush=True)
+        raise WorkerError("guest-cleanup")
+    if action == "run":
+        return result.returncode
+    if action in ("start", "finish", "resume"):
+        return round(int(result.stdout.strip()) / 1024**3, 2)
+
+
+@contextmanager
+def worker(row=None, resume=False):
     boot()
+    try:
+        space = guard("resume" if resume else "start")
+        if row is not None:
+            row["guest_start_GiB"] = space
+        if shutil.disk_usage(d.HOME).free < 14 * 1024**3:
+            raise WorkerError("host-disk")
+        yield
+    finally:
+        space = guard("finish")
+        if row is not None:
+            row["guest_end_GiB"] = space
+
+
+def prepare(sha):
     for name in ["guest_step.py", "guest_ci.sh"]:
         upload(name)
     # The temporary staging directory and checkout exist only on the disposable guest disk.
@@ -246,19 +282,11 @@ def execute(task, seconds, log):
 
 
 def run_task(task, seconds, log):
-    cmd = vm_args(
-        "bash",
-        "-c",
-        'exec sudo -H -u "$USER" timeout -k 30s "$1" bash "$HOME/guest_ci.sh" "${@:2}"',
-        "job",
-        str(seconds),
-        *task.split(),
-    )
     with log.open("wb") as f:
         try:
-            code = sp.run(cmd, stdout=f, stderr=sp.STDOUT, timeout=seconds + 90).returncode
-        except sp.TimeoutExpired:
-            code = 124
+            code = guard("run", str(seconds), *task.split(), log=f, timeout=seconds + 240)
+        except sp.TimeoutExpired as exc:
+            raise WorkerError("guest-unreachable") from exc
     return {0: "passed", 78: "unconfigured", 124: "timeout", 137: "failed"}.get(code, "failed"), code
 
 
@@ -269,13 +297,22 @@ def complete(row):
 def incremental(group, root, files):
     with (d.STATE / "web-ci.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        return run_incremental(group, root, files)
+        try:
+            boot()
+            guard("pr")
+        except sp.SubprocessError as exc:
+            raise WorkerError("guest-unreachable") from exc
+        try:
+            return run_incremental(group, root, files)
+        except sp.SubprocessError as exc:
+            raise WorkerError("guest-unreachable") from exc
+        finally:
+            guard("pr-end")
 
 
 def run_incremental(group, root, files):
     """Send only tracked files over stdin. No test code runs in the guest shell."""
 
-    boot()
     upload("pr_guest.sh")
     suites = set()
     if group == "web":
@@ -389,14 +426,19 @@ def main(manual=False):
             jobs={name: dict(status="waiting") for name, _ in JOBS},
         )
 
-        if old and ((old.get("phase") in ("attention", "passed") and manual) or old.get("sha") != sha):
+        restart = old.get("phase") == "error" and not any(
+            item["status"] == "passed" for item in old.get("jobs", {}).values()
+        )
+        if old and (manual or restart or old.get("sha") != sha):
             if old.get("phase") == "running":
                 old["phase"] = "interrupted"
                 for stopped in old["jobs"].values():
                     if stopped["status"] == "running":
                         stopped["status"] = "interrupted"
             d.save(f"nightly-history-{day}-{int(time.time())}.json", old)
-        resume = not manual and old.get("sha") == sha and old.get("phase") in ("running", "error")
+        resume = (
+            not manual and not restart and old.get("sha") == sha and old.get("phase") in ("running", "error")
+        )
         if resume:
             row["started"] = old["started"]
             start = dt.datetime.fromisoformat(row["started"]).timestamp()
@@ -419,65 +461,81 @@ def main(manual=False):
                     and path.stat().st_mtime < start - 14 * 86400
                 ):
                     shutil.rmtree(path)
-            if shutil.disk_usage(d.HOME).free < 14 * 1024**3:
-                raise RuntimeError("host-disk")
-            if resume:
-                boot()
-                resume = (
-                    sp.run(
-                        vm_args(
-                            "bash",
-                            "-c",
-                            'test "$(git -C ~/work log -1 --format=%s)" = "$1" && git -C ~/work diff --quiet HEAD',
-                            "verify",
-                            sha,
-                        ),
-                        timeout=30,
-                    ).returncode
-                    == 0
-                )
-                if not resume:
-                    row["jobs"] = {name: dict(status="waiting") for name, _ in JOBS}
-            if resume:
-                for file in ["guest_ci.sh", "guest_step.py"]:
-                    upload(file)
-            else:
-                prepare(sha)
-            for name, seconds in JOBS:
-                item = row["jobs"][name]
-                if item["status"] == "passed":
-                    continue
-                if (
-                    name == "external"
-                    and sp.run(vm_args("bash", "-c", "test -s ~/external.env"), timeout=25).returncode
-                ):
-                    item.update(status="unconfigured")
+            with worker(row, resume):
+                if resume:
+                    resume = (
+                        sp.run(
+                            vm_args(
+                                "bash",
+                                "-c",
+                                'test "$(git -C ~/work log -1 --format=%s)" = "$1" && git -C ~/work diff --quiet HEAD',
+                                "verify",
+                                sha,
+                            ),
+                            timeout=30,
+                        ).returncode
+                        == 0
+                    )
+                    if not resume:
+                        row["jobs"] = {name: dict(status="waiting") for name, _ in JOBS}
+                    elif any(
+                        row["jobs"][k]["status"] != "passed"
+                        for k in (
+                            "chromium 1",
+                            "chromium 2",
+                            "chromium 3",
+                            "webkit",
+                            "accessibility",
+                            "external",
+                        )
+                        if k in row["jobs"]
+                    ):
+                        # The previous controller may have already removed the standalone build.
+                        row["jobs"]["e2e-build"] = dict(status="waiting")
+                if resume:
+                    for file in ["guest_ci.sh", "guest_step.py"]:
+                        upload(file)
+                else:
+                    prepare(sha)
+                for name, seconds in JOBS:
+                    item = row["jobs"][name]
+                    if item["status"] == "passed":
+                        continue
+                    if (
+                        name == "external"
+                        and sp.run(vm_args("bash", "-c", "test -s ~/external.env"), timeout=25).returncode
+                    ):
+                        item.update(status="unconfigured")
+                        save()
+                        continue
+                    blocked = [p for p in dependencies(name) if row["jobs"][p]["status"] != "passed"]
+                    if blocked:
+                        item.update(status="blocked", reason=",".join(blocked))
+                        save()
+                        continue
+                    if shutil.disk_usage(d.HOME).free < 13 * 1024**3:
+                        raise RuntimeError("host-disk")
+                    print(d.now(), name, flush=True)
+                    item.update(status="running", at=d.now())
                     save()
-                    continue
-                blocked = [p for p in dependencies(name) if row["jobs"][p]["status"] != "passed"]
-                if blocked:
-                    item.update(status="blocked", reason=",".join(blocked))
+                    tick = time.time()
+                    filename = name.replace(" ", "-") + ".log"
+                    if (dest / filename).exists():
+                        (dest / filename).rename(dest / (filename + "." + str(int(time.time()))))
+                    phase, code = execute(name, seconds, dest / filename)
+                    item.update(status=phase, code=code, seconds=int(time.time() - tick), log=filename)
+                    if phase in ("passed", "failed"):
+                        summary = results(dest / filename)
+                        if summary:
+                            item["summary"] = summary
                     save()
-                    continue
-                if shutil.disk_usage(d.HOME).free < 13 * 1024**3:
-                    raise RuntimeError("host-disk")
-                print(d.now(), name, flush=True)
-                item.update(status="running", at=d.now())
-                save()
-                tick = time.time()
-                filename = name.replace(" ", "-") + ".log"
-                if (dest / filename).exists():
-                    (dest / filename).rename(dest / (filename + "." + str(int(time.time()))))
-                phase, code = execute(name, seconds, dest / filename)
-                item.update(status=phase, code=code, seconds=int(time.time() - tick), log=filename)
-                if phase in ("passed", "failed"):
-                    summary = results(dest / filename)
-                    if summary:
-                        item["summary"] = summary
-                save()
             row["phase"] = complete(row)
         except Exception as e:
-            row.update(phase="error", error=str(e) if type(e) is RuntimeError else type(e).__name__)
+            reason = str(e) if isinstance(e, RuntimeError) else type(e).__name__
+            for job in row["jobs"].values():
+                if job["status"] == "running":
+                    job.update(status="interrupted", reason=reason)
+            row.update(phase="error", error=reason)
             raise
         finally:
             save()

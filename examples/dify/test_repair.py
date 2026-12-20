@@ -72,6 +72,7 @@ class RepairTest(unittest.TestCase):
         with (
             patch.object(d, "git", return_value=self.base),
             patch.object(r, "ready"),
+            patch.object(r.nightly, "worker"),
             patch.object(r.nightly, "prepare"),
             patch.object(r, "prerequisites"),
             patch.object(r, "replay", return_value=("passed", "21 passed")),

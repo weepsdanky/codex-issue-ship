@@ -93,6 +93,7 @@ class LocalCITest(unittest.TestCase):
             return ("failed", 1) if name == "e2e-build" else ("passed", 0)
 
         with (
+            patch.object(nightly, "worker"),
             patch.object(nightly, "prepare"),
             patch.object(nightly, "JOBS", jobs),
             patch.object(nightly, "execute", side_effect=execute),

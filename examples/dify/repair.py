@@ -475,8 +475,9 @@ def advance(j):
         save(j, "superseded", reason="Target moved")
         return
     if j["phase"] in ("queued", "diagnosed", "reproduced"):
-        if not reproduce(j):
-            return
+        with nightly.worker():
+            if not reproduce(j):
+                return
         with tempfile.TemporaryDirectory(dir=d.HOME) as tmp:
             root = Path(tmp).resolve() / "repo"
             validate.checkout(root, j["base"])
@@ -491,7 +492,8 @@ def advance(j):
         with tempfile.TemporaryDirectory(dir=d.HOME) as tmp:
             root = Path(tmp).resolve() / "repo"
             validate.checkout(root, j["base"])
-            verify(j, root)
+            with nightly.worker():
+                verify(j, root)
     if j["phase"] == "tested":
         require(j.get("reviewed") == j.get("verified") == j["head"], "Missing evidence")
         status(j, "success")

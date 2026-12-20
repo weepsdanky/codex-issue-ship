@@ -12,6 +12,7 @@ from pathlib import Path
 
 import checks
 import deploy as d
+import nightly
 import upstream as u
 
 TARGET = "weepsdanky/dify"
@@ -254,8 +255,6 @@ def check(group, root, files):
                 ["-e", "PYTHONPATH=/src/api:/app/api", "-e", "OPENDAL_FS_ROOT=/tmp/ci"],
             )
     if group in ("web", "go"):
-        import nightly
-
         nightly.incremental(group, root, files)
 
 
@@ -313,6 +312,8 @@ def ensure(num, head, base, force=False):
                     try:
                         check(group, root, files)
                         row["checks"][group] = "pass"
+                    except nightly.WorkerError:
+                        raise
                     except Exception as exc:
                         row["checks"][group] = (
                             str(exc)[:75] if isinstance(exc, RuntimeError) else type(exc).__name__
@@ -320,7 +321,12 @@ def ensure(num, head, base, force=False):
                     d.save(name, row)
                 row["phase"] = "success" if all(v == "pass" for v in row["checks"].values()) else "failure"
         except Exception as exc:
-            row.update(phase="error", error=str(exc) if str(exc) == "merge-ref-moved" else type(exc).__name__)
+            row.update(
+                phase="error",
+                error=str(exc)
+                if str(exc) == "merge-ref-moved" or isinstance(exc, nightly.WorkerError)
+                else type(exc).__name__,
+            )
         row.update(at=d.now(), seconds=int(time.time() - row["stamp"]))
         d.save(name, row)
         post(
