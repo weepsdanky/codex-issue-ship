@@ -208,7 +208,20 @@ def stage(sha, last):
                     previous = image
                     image = f"difyship-{kind}:{sha}"
                     if kind == "web":
-                        built = web_candidate(git("rev-parse", sha + "^{tree}"))
+                        tree = git("rev-parse", sha + "^{tree}")
+                        built = web_candidate(tree)
+                        if not built and all(
+                            re.fullmatch(
+                                r"web/utils/[a-zA-Z0-9_/-]+[.]ts|scripts/test_regression_[0-9]+[.]py", path
+                            )
+                            for path in changed
+                        ):
+                            import web_stage
+
+                            web_stage.build_main(sha, tree)
+                            built = web_candidate(tree)
+                            if not built:
+                                raise RuntimeError("Missing smoke-tested web build")
                         if built:
                             run("docker", "tag", built, image)
                             services["web"] = {"image": image, "environment": {"COMMIT_SHA": sha}}

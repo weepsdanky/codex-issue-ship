@@ -4,7 +4,9 @@ set -euo pipefail
 test "$(hostname -s)" = lima-dify-ci
 test -z "${DOCKER_HOST:-}"
 source "$HOME/ci.env"
-cd "$HOME/work"
+root="$HOME/work"
+if [[ "$1" == release-web ]]; then root="$HOME/release-web"; fi
+cd "$root"
 export CI=true UV_PYTHON=3.13 UV_HTTP_TIMEOUT=35 UV_HTTP_RETRIES=4 UV_CONCURRENT_DOWNLOADS=5
 export UV_LINK_MODE=hardlink UV_FROZEN=1 VITEST_MAX_WORKERS=2 PYTEST_XDIST_AUTO_NUM_WORKERS=2
 export STORAGE_TYPE=opendal OPENDAL_SCHEME=fs OPENDAL_FS_ROOT=/tmp/dify-storage
@@ -13,8 +15,16 @@ export NODE_OPTIONS=--max-old-space-size=3072 RAYON_NUM_THREADS=2 NEXT_TELEMETRY
 export E2E_ADMIN_EMAIL=e2e-admin@example.com E2E_ADMIN_NAME="E2E Admin"
 export E2E_ADMIN_PASSWORD=E2eAdmin12345 E2E_INIT_PASSWORD=E2eInit12345
 export RUNNER_TEMP="$HOME/tmp-ci"
+if [[ "$1" == release-web ]]; then export RUNNER_TEMP="$root/.tmp"; fi
 mkdir -p "$RUNNER_TEMP" test-results
 task=$1
+if [[ "$task" == release-web ]]; then
+  git init -q -b main
+  git add -f -- .
+  git -c user.name=CI -c user.email=local@example.invalid -c core.hooksPath=/dev/null commit -qm "Trusted main web build"
+  pnpm install --offline --frozen-lockfile
+  task=e2e-build
+fi
 arg=${2:-1}
 run_step(){
   local cmd
@@ -65,7 +75,7 @@ case "$task" in
       if [[ -d "$data" ]]; then sudo chown -Rh "$(id -u):$(id -g)" "$data"; fi
     done
     git restore -- web/next.config.ts web/package.json docker/docker-compose.middleware.yaml
-    trap 'git -C "$HOME/work" restore -- web/next.config.ts web/package.json docker/docker-compose.middleware.yaml' EXIT
+    trap 'git -C "$root" restore -- web/next.config.ts web/package.json docker/docker-compose.middleware.yaml' EXIT
     sed -i 's/"build": "next build"/"build": "env -u NEXT_PUBLIC_API_PREFIX -u NEXT_PUBLIC_PUBLIC_API_PREFIX -u NEXT_PUBLIC_ENABLE_AGENT_V2 next build --webpack"/' web/package.json
     grep -q '"build": "env -u NEXT_PUBLIC_API_PREFIX -u NEXT_PUBLIC_PUBLIC_API_PREFIX -u NEXT_PUBLIC_ENABLE_AGENT_V2 next build --webpack"' web/package.json
     sed -i '/^const nextConfig: NextConfig = {/a\  experimental: { cpus: 1, webpackBuildWorker: true, webpackMemoryOptimizations: true },' web/next.config.ts
@@ -73,6 +83,9 @@ case "$task" in
       # Only propagate a credential-free proxy to the plugin installer inside the VM.
       sed -i '/^  plugin_daemon:$/,/^  [^ ]/ { /^    environment:$/a\      HTTPS_PROXY: ${HTTPS_PROXY:-}\n      HTTP_PROXY: ${HTTP_PROXY:-}\n      NO_PROXY: ${NO_PROXY:-localhost,127.0.0.1},host.docker.internal,api,plugin_daemon
       }' docker/docker-compose.middleware.yaml
+    fi
+    if [[ "$1" == release-web ]]; then
+      sed -i '/^  webpack(config) {/a\    config.cache = false' web/next.config.ts
     fi
     export NODE_OPTIONS=--max-old-space-size=4608
     ;;
@@ -191,7 +204,9 @@ case "$task" in
     (cd packages/dev-proxy && pnpm test --run --maxWorkers=1)
     cd cli
     node scripts/release-naming.mjs validate
-    pnpm run ci ;;
+    # The CLI registers a second disposable HTTP dispatcher when a machine proxy is set.
+    # Keep proxy configuration for package installs and other lanes, not the mocked HTTP suite.
+    env -u HTTP_PROXY -u http_proxy -u HTTPS_PROXY -u https_proxy -u ALL_PROXY -u all_proxy pnpm run ci ;;
   web-unit) cd web; vp test run --project unit --reporter=minimal --maxWorkers=2 --shard="$arg/4" ;;
   web-browser) cd web; vp test run --project browser --silent=passed-only --maxWorkers=2 --shard="$arg/2" ;;
   ui) cd packages/dify-ui; vp test run --project unit --browser.trace=off --silent=passed-only; vp run test:visual -- --browser.trace=off; vp pack; git diff --exit-code -- package.json ;;

@@ -131,6 +131,16 @@ def main(action, *args):
         or docker("context", "show") != ["default"]
     ):
         raise RuntimeError("not the isolated CI guest")
+    if action == "release-reset":
+        # Dedicated checkout, serialized with browser and incremental tasks on the host.
+        remove(HOME / "release-web")
+        os.sync()
+        sp.run(["sudo", "-n", "fstrim", "/"], timeout=45, check=True)
+        return 0
+    if action == "release":
+        if free() < 5 * GIB:
+            return PRESSURE
+        return run("1800", ["release-web"])
     if action in ("pr", "pr-end"):
         reclaim("container", pr=True)
         return PRESSURE if action == "pr" and free() < 3 * GIB else 0

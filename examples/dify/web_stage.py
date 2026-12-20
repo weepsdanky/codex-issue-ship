@@ -1,5 +1,7 @@
 """Package the standalone build of a reviewed web repair, without a host source mount."""
 
+import fcntl
+import shutil
 import io
 import re
 import subprocess as sp
@@ -27,13 +29,48 @@ if(!r.ok || !(await r.text()).includes('<html')) process.exit(1)
 }).catch(()=>process.exit(1))"""
 
 
-def package(tree):
+def build_main(sha, tree):
+    """Build an already merged web update in a separate guest checkout."""
+    if not re.fullmatch("[a-f0-9]{40}", sha) or d.git("rev-parse", sha + "^{tree}") != tree:
+        raise ValueError("Invalid release tree")
+    d.git("merge-base", "--is-ancestor", sha, "origin/main")
+    with (d.STATE / "web-ci.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if shutil.disk_usage(d.HOME).free < 14 * 1024**3:
+            raise nightly.WorkerError("host-disk")
+        nightly.boot()
+        nightly.guard("release-reset")
+        try:
+            nightly.upload("guest_ci.sh")
+            with sp.Popen(["git", "-C", d.SRC, "archive", sha], stdout=sp.PIPE) as proc:
+                sp.run(
+                    nightly.vm_args(
+                        "bash",
+                        "-ec",
+                        'test "$(df --output=avail -k / | tail -1)" -ge 6291456; mkdir ~/release-web; cd ~/release-web; tar xf -',
+                    ),
+                    stdin=proc.stdout,
+                    timeout=240,
+                    check=True,
+                )
+                if proc.wait(timeout=20):
+                    raise RuntimeError("Archive failed")
+            log = d.HOME / "logs" / ("release-web-" + sha[:12] + ".log")
+            with log.open("wb") as dest:
+                nightly.guard("release", log=dest, timeout=1950)
+            return package(tree, release=True)
+        finally:
+            nightly.guard("release-reset")
+
+
+def package(tree, release=False):
     if not re.fullmatch("[a-f0-9]{40}", tree):
         raise ValueError("Invalid tree")
     cmd = nightly.vm_args(
         "bash",
         "-ec",
-        "cd ~/work; test -f web/.next/standalone/web/server.js; cp -a web/.next/static web/.next/standalone/web/.next/; cp -a web/public web/.next/standalone/web/; tar cf - web/.next/standalone web/docker/entrypoint.sh",
+        ("cd ~/release-web; " if release else "cd ~/work; ")
+        + "test -f web/.next/standalone/web/server.js; cp -a web/.next/static web/.next/standalone/web/.next/; cp -a web/public web/.next/standalone/web/; tar cf - web/.next/standalone web/docker/entrypoint.sh",
     )
     with tempfile.TemporaryDirectory(dir=d.HOME) as folder, tempfile.TemporaryFile(dir=folder) as context:
         with (

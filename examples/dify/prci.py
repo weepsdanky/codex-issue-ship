@@ -288,11 +288,19 @@ def ensure(num, head, base, force=False):
     if not all(SHA.fullmatch(x) for x in (head, base)) or int(num) < 1:
         raise ValueError("bad identity")
     name = f"pr-{int(num)}-{head}-{base}.json"
-    with (d.STATE / "prci.lock").open("a") as lock:
+    # A long browser suite must not starve independent API checks.
+    with (d.STATE / f"prci-{int(num)}.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         prior = d.read(name, {})
         if not force and prior.get("phase") in ("success", "failure") and prior.get("posted"):
-            return prior
+            if not prior.get("merge", "").startswith("local-tree:"):
+                return prior
+            # A local preview is diagnostic only. Recheck once GitHub has caught up.
+            if time.time() - prior.get("stamp", 0) < 600:
+                return prior
+            remote = git("ls-remote", "https://github.com/" + TARGET + ".git", f"refs/pull/{int(num)}/merge")
+            if not remote or remote.split()[0] == git("rev-parse", f"refs/ci/merge-{int(num)}"):
+                return prior
         if not force and prior.get("phase") == "error" and time.time() - prior.get("stamp", 0) < 600:
             return prior
         row = dict(pr=num, head=head, base=base, at=d.now(), stamp=time.time(), phase="pending", checks={})
@@ -304,7 +312,9 @@ def ensure(num, head, base, force=False):
                 old = os.umask(0o022)
                 try:
                     root.mkdir(mode=0o755)
-                    files, row["merge"] = materialize(num, head, base, root)
+                    with (d.STATE / "pr-cache.lock").open("a") as cache:
+                        fcntl.flock(cache, fcntl.LOCK_EX)
+                        files, row["merge"] = materialize(num, head, base, root)
                 finally:
                     os.umask(old)
                 row["changed"] = len(files)
@@ -351,16 +361,21 @@ def main(force=False):
         page = 1
         results = {}
         bases = {}
+        refreshed = {}
         while True:
             rows = u.gh("repos/" + TARGET + f"/pulls?state=open&per_page=100&page={page}")
-            for pr in rows:
+            for pr in sorted(rows, key=lambda r: r["number"]):
                 try:
                     # GitHub may retain the base SHA from when the PR was created.
                     ref = pr["base"]["ref"]
-                    if ref not in bases:
+                    if ref not in bases or time.time() - refreshed[ref] > 60:
                         bases[ref] = u.gh("repos/" + TARGET + "/git/ref/heads/" + quote(ref, safe="/"))[
                             "object"
                         ]["sha"]
+                        refreshed[ref] = time.time()
+                    d.save(
+                        "prci.json", dict(at=d.now(), results=results, phase="running", current=pr["number"])
+                    )
                     results[str(pr["number"])] = ensure(
                         pr["number"], pr["head"]["sha"], bases[ref], force=force
                     )["phase"]

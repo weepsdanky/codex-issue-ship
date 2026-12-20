@@ -148,3 +148,28 @@ class GuardTests(unittest.TestCase):
             result = prci.ensure(10, "a" * 40, "b" * 40)
             self.assertEqual(result["phase"], "error")
             self.assertEqual(result["error"], "guest-disk")
+
+    def test_release_checkout_removed_on_build_failure(self):
+        import web_stage
+
+        sha, tree = "d" * 40, "b" * 40
+        (self.root / "logs").mkdir()
+        with (
+            patch.object(d, "git", return_value=tree),
+            patch.object(nightly, "boot"),
+            patch.object(
+                nightly, "guard", side_effect=[None, nightly.WorkerError("web-build-failed"), None]
+            ) as guard,
+            patch.object(nightly, "upload"),
+            patch.object(web_stage.sp, "Popen") as proc,
+            patch.object(web_stage.sp, "run"),
+            patch.object(web_stage.shutil, "disk_usage", return_value=MagicMock(free=19 * g.GIB)),
+            patch.object(web_stage, "package") as package,
+        ):
+            proc.return_value.__enter__.return_value.wait.return_value = 0
+            with self.assertRaises(nightly.WorkerError):
+                web_stage.build_main(sha, tree)
+            package.assert_not_called()
+            self.assertEqual(
+                [x.args[0] for x in guard.call_args_list], ["release-reset", "release", "release-reset"]
+            )

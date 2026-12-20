@@ -55,17 +55,27 @@ def status():
             problems.append("Agent " + key + " 异常")
     prci = d.read("prci.json", {})
     nightly = d.read("nightly.json", {})
-    if age(prci) > 1800 or prci.get("phase") == "attention":
+    if age(prci) > (7500 if prci.get("phase") == "running" else 1800) or prci.get("phase") == "attention":
         problems.append("PR 增量检查异常")
     repair = d.read("repair.json", {})
     if repair and (
         age(repair) > (14400 if repair["phase"] == "running" else 600) or repair["phase"] == "attention"
     ):
         problems.append("全量 CI 自动修复需检查")
+    active = [name for name, job in nightly.get("jobs", {}).items() if job["status"] == "running"]
+    # A long Web PR can own the shared lock. Count queued time separately from hung jobs.
+    waiting_web = prci.get("phase") == "running" and age(prci) < 7500
+    limit = (
+        10800
+        if waiting_web
+        else 5400
+        if any(name.startswith("mysql-containers") for name in active)
+        else 3600
+    )
     if nightly and (
         nightly["phase"] in ("error", "attention")
         or age(nightly) > 90000
-        or (nightly["phase"] == "running" and age(nightly) > 3600)
+        or (nightly["phase"] == "running" and age(nightly) > limit)
     ):
         problems.append("凌晨全量测试需检查")
     if (d.STATE / "hold").exists() or (d.STATE / "pause").exists():

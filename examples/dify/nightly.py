@@ -33,7 +33,7 @@ JOBS = [
     ("accessibility", 2000),
     ("external", 2400),
     *((f"pg-containers {v}", 1300) for v in ("15", "16", "17", "18")),
-    *((f"mysql-containers {v}", 1300) for v in ("8.0", "8.4")),
+    *((f"mysql-containers {v}", 4500) for v in ("8.0", "8.4")),
     ("agent", 1200),
     ("api-plan", 180),
     ("api-unit 1", 2400),
@@ -182,6 +182,8 @@ def guard(action, *args, log=None, timeout=180):
         result = sp.run(cmd, stdin=src, stdout=log or sp.PIPE, stderr=sp.STDOUT, timeout=timeout)
     if result.returncode == 75:
         raise WorkerError("guest-disk")
+    if action == "release" and result.returncode:
+        raise WorkerError("web-build-failed")
     if result.returncode in (76, 255) or (action != "run" and result.returncode):
         if result.stdout:
             print(result.stdout[-500:].decode(errors="replace"), flush=True)
@@ -198,7 +200,7 @@ def worker(row=None, resume=False):
     try:
         space = guard("resume" if resume else "start")
         if row is not None:
-            row["guest_start_GiB"] = space
+            row.setdefault("guest_start_GiB", space)
         if shutil.disk_usage(d.HOME).free < 14 * 1024**3:
             raise WorkerError("host-disk")
         yield
@@ -363,18 +365,21 @@ def run_incremental(group, root, files):
             info.size = len(lint_paths)
             tar.addfile(info, io.BytesIO(lint_paths))
         data.seek(0)
+        # Shared web utilities can have thousands of dependent spec files.
+        limit = 5400 if "web" in suites else 1100
         result = sp.run(
             vm_args(
                 "bash",
                 "-c",
-                'exec timeout -k 15s 1100 bash "$HOME/pr_guest.sh" "$@"',
+                'exec timeout -k 15s "$1" bash "$HOME/pr_guest.sh" "${@:2}"',
                 "pr",
+                str(limit),
                 group,
                 *sorted(suites),
             ),
             stdin=data,
             capture_output=True,
-            timeout=1150,
+            timeout=limit + 50,
         )
         if not result.returncode:
             raw = re.sub(r"\x1b\[[0-9;]*m", "", result.stdout.decode(errors="replace"))
@@ -415,6 +420,12 @@ def main(manual=False):
         sha = d.git("rev-parse", "origin/main")
         if not re.fullmatch("[0-9a-f]{40}", sha):
             raise ValueError("invalid main")
+        # A same-day continuation stays on its tested commit even after another PR ships.
+        if not manual and old.get("phase") == "running" and old.get("day") == day:
+            previous = old.get("sha", "")
+            if re.fullmatch("[0-9a-f]{40}", previous) and previous != sha:
+                d.git("merge-base", "--is-ancestor", previous, sha)
+                sha = previous
         dest = folder / (day + "-" + today.strftime("%H%M%S"))
         dest.mkdir(exist_ok=True)
         row = dict(
@@ -440,6 +451,8 @@ def main(manual=False):
             not manual and not restart and old.get("sha") == sha and old.get("phase") in ("running", "error")
         )
         if resume:
+            if "guest_start_GiB" in old:
+                row["guest_start_GiB"] = old["guest_start_GiB"]
             row["started"] = old["started"]
             start = dt.datetime.fromisoformat(row["started"]).timestamp()
             dest = Path(old["logs"])
@@ -478,19 +491,18 @@ def main(manual=False):
                     )
                     if not resume:
                         row["jobs"] = {name: dict(status="waiting") for name, _ in JOBS}
-                    elif any(
-                        row["jobs"][k]["status"] != "passed"
-                        for k in (
-                            "chromium 1",
-                            "chromium 2",
-                            "chromium 3",
-                            "webkit",
-                            "accessibility",
-                            "external",
-                        )
-                        if k in row["jobs"]
+                    elif (
+                        row["jobs"].get("e2e-build", {}).get("status") == "passed"
+                        and sp.run(
+                            vm_args(
+                                "bash",
+                                "-ec",
+                                "test -s ~/work/web/.next/e2e-web-build.sha256 && test -s ~/work/web/.next/BUILD_ID",
+                            ),
+                            timeout=25,
+                        ).returncode
                     ):
-                        # The previous controller may have already removed the standalone build.
+                        # setup.ts also verifies the source fingerprint before reusing the build.
                         row["jobs"]["e2e-build"] = dict(status="waiting")
                 if resume:
                     for file in ["guest_ci.sh", "guest_step.py"]:

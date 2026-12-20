@@ -97,6 +97,121 @@ class AgentTest(unittest.TestCase):
             self.assertIsNone(loop.choose(self.db))
         self.assertEqual(self.db.execute("select phase from job_events").fetchone()[0], "testing")
 
+    def test_reconsider_only_fresh_review_without_existing_pr(self):
+        self.db.execute(
+            "insert into reviews values(?,?,?,?)",
+            (123, "2026-12-02|", "t", json.dumps(dict(risk="low", value="fix"))),
+        )
+        with patch.object(d, "git", return_value="main"):
+            for rev, extra, allowed in [
+                ("2026-12-02|", {}, False),
+                ("2026-12-01|", {"pr": 11}, False),
+                ("2026-12-01|", {"head": "x"}, False),
+                ("2026-12-01|", {"reason": "Independent review declined"}, False),
+                ("2026-12-01|", {}, True),
+            ]:
+                j = dict(num=123, rev=rev, reason="No bounded fix and test")
+                j.update(extra)
+                loop.save(self.db, j, "held")
+                self.assertEqual(bool(loop.choose(self.db)), allowed)
+
+    def test_refresh_rechecks_unchanged_files_and_rejects_overlap(self):
+        base, new = "a" * 40, "b" * 40
+        j = dict(num=123, rev="old", base=base, head="e" * 40, pr=17, phase="pr", analysis={})
+        d.save("proposal-123.json", dict(base=base, changes={"web/utils/tester.ts": "text"}))
+        d.save("deploy.json", dict(phase="ready"))
+        d.save("history.json", [dict(sha=new)])
+        with (
+            patch.object(d, "HOME", d.STATE),
+            patch.object(loop, "origin_ok"),
+            patch.object(loop.v, "verify", return_value="reviewed") as verify,
+            patch.object(loop.ship, "git", return_value="c" * 40),
+            patch.object(d, "git", side_effect=[new, "", "web/utils/tester.ts", new, "", ""]),
+        ):
+            with self.assertRaises(loop.ship.Stop):
+                loop.refresh_base(self.db, j, new)
+            verify.assert_not_called()
+            self.assertTrue(loop.refresh_base(self.db, j, new))
+            self.assertEqual(verify.call_args.args[1]["base"], new)
+            self.assertEqual(j["tree"], "c" * 40)
+            self.assertEqual(j["original_base"], base)
+            self.assertEqual(j["base"], new)
+
+    def test_preview_must_match_reviewed_tree(self):
+        import prci
+
+        j = dict(pr=11, base="a" * 40, head="b" * 40, tree="c" * 40)
+        with patch.object(prci, "git", return_value=j["tree"]):
+            self.assertTrue(loop.verified_preview(j, dict(j, merge="d" * 40)))
+            self.assertFalse(loop.verified_preview(j, dict(j, merge="local-tree:" + "d" * 40)))
+            with self.assertRaises(loop.ship.Stop):
+                loop.verified_preview(j, dict(j, merge="d" * 40, base="f" * 40))
+        with patch.object(prci, "git", return_value="f" * 40), self.assertRaises(loop.ship.Stop):
+            loop.verified_preview(j, dict(j, merge="d" * 40))
+
+    def test_pending_web_does_not_block_next_candidate(self):
+        j = dict(num=121, rev="old", base="a" * 40, head="e" * 40, pr=11, defer_web=True)
+        loop.save(self.db, j, "pr")
+        d.save("history.json", [dict(sha=j["base"])])
+        d.save("deploy.json", dict(phase="ready"))
+        d.save("health.json", dict(live=True))
+        d.save("ci.json", dict(phase="passed"))
+        with (
+            patch.object(loop, "choose", return_value=None) as choose,
+            patch.object(loop, "advance") as advance,
+        ):
+            loop.main(self.db)
+            choose.assert_called_once()
+            advance.assert_not_called()
+            d.save(f"pr-11-{j['head']}-{j['base']}.json", dict(phase="success", posted=True))
+            loop.main(self.db)
+            advance.assert_called_once()
+
+    def test_branch_refresh_must_preserve_parent_order_and_reviewed_tree(self):
+        head, base, tree, new = (letter * 40 for letter in "abcd")
+        j = dict(
+            num=123,
+            rev="v",
+            pr=13,
+            head=head,
+            base=base,
+            original_base="e" * 40,
+            tree=tree,
+            branch="codex/loop-123-eeeeeeee",
+            proof="ok",
+        )
+        repo = dict(full_name=loop.TARGET)
+        pr = dict(
+            user=dict(login="weepsdanky"),
+            head=dict(sha=head, ref=j["branch"], repo=repo),
+            base=dict(ref="main", repo=repo),
+            state="open",
+            draft=False,
+            mergeable=True,
+            merge_commit_sha="ref",
+        )
+        with (
+            patch.object(loop, "origin_ok"),
+            patch.object(loop.ship, "ref", return_value=base),
+            patch.object(loop, "api") as api,
+        ):
+            api.return_value = dict(parents=[dict(sha="e" * 40), dict(sha=head)])
+            with self.assertRaises(loop.ship.Stop):
+                loop.update_owned_branch(self.db, j, dict(pr, user=dict(login="contributor")))
+            api.assert_not_called()
+            self.assertTrue(loop.update_owned_branch(self.db, j, pr))
+            api.assert_called_with("/pulls/13/update-branch", "PUT", expected_head_sha=head)
+            pr["head"]["sha"] = new
+            for parents, actual in [([base, head], tree), ([head, base], "e" * 40), ([head, base], tree)]:
+                api.side_effect = [pr, dict(parents=[dict(sha=x) for x in parents], tree=dict(sha=actual))]
+                if parents != [head, base] or actual != tree:
+                    with self.assertRaises(loop.ship.Stop):
+                        loop.accept_branch_update(self.db, j)
+                    self.assertEqual(j["head"], head)
+                else:
+                    loop.accept_branch_update(self.db, j)
+                    self.assertEqual((j["head"], j["phase"]), (new, "pushed"))
+
     def test_daily_boundaries(self):
         start, end = daily.window(daily.parse("2026-12-18T09:35:00+08:00"), True)
         self.assertEqual(start.isoformat(), "2026-12-17T09:30:00+08:00")
@@ -109,18 +224,14 @@ class AgentTest(unittest.TestCase):
             )
 
         def pr(n, at, base="main"):
-            return dict(
-                number=n, title="change", base=dict(ref=base), merged_at=at, merge_commit_sha="abc"
-            )
+            return dict(number=n, title="change", base=dict(ref=base), merged_at=at, merge_commit_sha="abc")
 
         history = [
             dict(sha=d.BOOT, version="mini-v0.1.1", at=a),
             dict(sha="abc", version="mini-v0.1.2", at=a, title="change"),
             dict(sha="later", at=b),
         ]
-        with patch.object(
-            daily, "page", return_value=[pr(1, a), pr(2, b), pr(3, None), pr(4, a, "feature")]
-        ):
+        with patch.object(daily, "page", return_value=[pr(1, a), pr(2, b), pr(3, None), pr(4, a, "feature")]):
             result = daily.report(self.db, start, end, history)
         self.assertIn("Issue **1 个**", result)
         self.assertIn("合并 PR **1 个**", result)

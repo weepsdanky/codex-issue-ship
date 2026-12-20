@@ -7,23 +7,26 @@
 1. LaunchAgent `local.difyship.prci` 每 60 秒分页查看 fork 的所有开放 PR，包括草稿。每个 PR、head、base 组合检查一次。轮询只看到最新版本，短时间内连续推送可能合并为一次检查。
 2. 获取 GitHub 生成的合并提交，核验两个父提交，导出独立目录。若 GitHub 预合并引用停留在旧基线，且 head 未变化、分支只有一个直接基于主线的提交、旧基线是当前基线祖先，则用 git merge-tree 在本地生成待测树，并在提交状态和日报标明。发生冲突、无法证明共同祖先或提交漂移时停止。自动合并仍需核验 GitHub 预合并结果。提交状态为 `dify-mini/incremental`。自动合并还要求本地通过记录、独立审查和已有回归门槛。人工合并仍由维护者控制。
 3. Python、JS、TS、JSON 按变更文件检查。前端改动在离线容器中额外运行项目的 vp check，报告格式、Lint 和类型错误。API 选取已有对应模块及修改过的单测，迁移和模型改动增加离线 SQL。Agent、Go、CLI、SDK、UI、Web、E2E 支持代码按路径路由到各自的测试。没有映射的 API 模块会挡住自动合并。仅文档改动可能只有路径和语法筛选。
-4. PR 测试运行在无网络、非 root 的临时容器内，使用预装依赖。只读挂载或标准输入传源码，无宿主 Git 历史、令牌和 Docker socket。依赖发生变化时可能需要先更新可信基线镜像。PR 自带的工作流不会在主机上执行。上游 PR 只进入既有同步和评审队列。
+4. 增量检查按 PR 编号加锁，取 Git 快照时单独加锁。Web 相关用例最长运行 90 分钟。等待 Web 时其他工单可继续处理。机器人分支遇到 main 前进时，先核对来源、已部署的基线和受影响文件。文件有重叠时停止。无重叠才重新跑反例、修复验证和独立审查。若 GitHub 预览仍滞后，只允许仓库自己的 `codex/loop-*` 分支通过指定旧 head 的 update-branch 接口同步。核对父提交顺序与完整代码树后，对新 head 重跑检查。最终预览必须与审查的树一致。
+5. 主分支中只涉及 Web 工具模块和回归脚本的更新，使用单独的 `~/release-web` 目录离线安装已缓存依赖并构建。按提交核验代码树，打包并冒烟后才允许部署。成功或失败都会清除此目录。运行中的夜间快照保持独立。
+6. 只有未开 PR、没有已推送提交且因为来源变化或找不到安全实现而挂起的任务，才会在上游修订并通过新的低风险评审后重新参与选择。
+7. PR 测试运行在无网络、非 root 的临时容器内，使用预装依赖。只读挂载或标准输入传源码，无宿主 Git 历史、令牌和 Docker socket。依赖发生变化时可能需要先更新可信基线镜像。PR 自带的工作流不会在主机上执行。上游 PR 只进入既有同步和评审队列。
 
 ## 夜间任务与上游对应关系
 
-北京时间 01:00 运行 `local.difyship.nightly`。主机时区须为上海。LaunchAgent 依赖图形会话，登录后会尝试补跑。夜间任务固定本地最近抓取的 `origin/main`，串行执行，保留日志 14 天。中断后同日同 SHA 重新启动会复用已通过的任务。前置任务失败会阻塞依赖项，其他检查继续。内部快照通过 Git 的 commit-tree 创建，防止开发提交钩子改写待测源码。仓库级检查仍由 ts-style 运行。流程在独立 VM 执行可信主分支代码，包含构建脚本、Docker、测试数据库和临时管理员。禁止把生产凭据、生产数据或宿主目录挂进 VM。
+北京时间 01:00 运行 `local.difyship.nightly`。主机时区须为上海。LaunchAgent 依赖图形会话，登录后会尝试补跑。夜间任务固定本地最近抓取的 `origin/main`，串行执行，保留日志 14 天。同日恢复未完成的任务时，若原提交仍是 main 的祖先，继续使用该提交并复用已通过的步骤。工作区不匹配则重建快照，缺少 Web 构建指纹则重跑构建。前置任务失败会阻塞依赖项，其他检查继续。内部快照通过 Git 的 commit-tree 创建，防止开发提交钩子改写待测源码。仓库级检查仍由 ts-style 运行。流程在独立 VM 执行可信主分支代码，包含构建脚本、Docker、测试数据库和临时管理员。禁止把生产凭据、生产数据或宿主目录挂进 VM。
 
 | 上游入口 | 在本地执行的内容 |
 |---|---|
 | main-ci、api-tests | 读取 API 测试步骤。两片单测、控制器、工作流和工具中间件。上游计时数据下载失败时按文件分配 |
-| db-migration-test、mysql-transaction-tests、db-compatibility-matrix | PostgreSQL 15–18、MySQL 8.0 和 8.4 的迁移与容器集成测试，含 MySQL 事务套件。PostgreSQL 每个版本分三批重建 fixture，限制临时盘使用 |
+| db-migration-test、mysql-transaction-tests、db-compatibility-matrix | PostgreSQL 15–18、MySQL 8.0 和 8.4 的迁移与容器集成测试，含 MySQL 事务套件。PostgreSQL 每个版本分三批重建 fixture，限制临时盘使用。MySQL 每个版本的容器集成测试限时 75 分钟 |
 | web-tests、dify-ui-docs-tests | Web 单元四片、浏览器两片、组件视觉测试、UI 和文档构建 |
 | web-e2e、accessibility-e2e、post-merge | Cucumber 场景校验与支持单测、Web 构建、Chromium 三片、WebKit 冒烟、WCAG AA。真实模型后置套件需要测试凭据 |
 | dify-agent-tests、sandbox-runtime-tests、cli-tests、tool-test-sdks | Agent pytest、Go race 和集成、CLI 本地 E2E 与 dev-proxy、Node SDK 测试和构建入口验证 |
 | style、knowledge-fs-ci、pyrefly | 类型、导入与生成物、差异约束、KnowledgeFS 的质量与向量检查、类型覆盖报告。比较基线为上次本地快照 |
 | vdb-tests、vdb-tests-full | 分开运行 9 个本地服务组合。镜像需支持 arm64，私有或托管后端需要另行准备 |
 
-`guest_step.py` 用 YAML BaseLoader 从可信快照提取指定步骤，步骤丢失、歧义、未展开的 GitHub 表达式均使检查失败。其他步骤在 `guest_ci.sh` 调用相同的 vp、pytest、make、Go 或项目脚本。为限制内存，pytest 并发设为 2，Next.js 使用 webpack 单工作进程，修改只存在于临时快照。浏览器构建沿用上游哈希校验。增量容器与大型 Web 任务通过文件锁错峰执行。每个检查有超时。UI 单测和视觉测试关闭 Vitest 追踪录制，继续执行原有断言。
+`guest_step.py` 用 YAML BaseLoader 从可信快照提取指定步骤，步骤丢失、歧义、未展开的 GitHub 表达式均使检查失败。其他步骤在 `guest_ci.sh` 调用相同的 vp、pytest、make、Go 或项目脚本。为限制内存，pytest 并发设为 2，Next.js 使用 webpack 单工作进程，修改只存在于临时快照。浏览器构建沿用上游哈希校验。增量容器与大型 Web 任务通过文件锁错峰执行。每个检查有超时。UI 单测和视觉测试关闭 Vitest 追踪录制，继续执行原有断言。CLI 本地测试命令清除机器继承的代理变量，保证模拟请求不会额外注册代理清理回调。未提供 CLI E2E 源文件时保留原测试命令的失败结果。
 
 ### 磁盘与退出清理
 
@@ -39,7 +42,7 @@
 此示例要求先有项目专用的 DifyShip 目录、镜像和登录环境。其他项目从[通用控制器](../../README.md)开始，替换路径匹配、验证指令、目标仓库和状态名。用 Apple Silicon、Lima 2.3.1 和 Ubuntu 24.04 arm64 验证。预留充足的 SSD 空间，建议新环境至少留出 60 GiB。创建 VM 前核验 Ubuntu 发布的 SHA256 并在 YAML 中固定镜像摘要。已有 VM 请勿重复创建。
 
 1. 把实例脚本放入 `~/DifyShip/bin`，解引用 `checks.py` 的相对链接。Lima 的 bin 和 libexec 放在 `~/DifyShip/ci-tools` 下。用 `ci-tools/bin/limactl start -y ./dify-ci.yaml` 新建 VM。
-2. 在 VM 安装 `docker.io docker-compose-v2 build-essential jq unzip golang-go libpq-dev pkg-config libgomp1 libmagic1 python3-yaml`，用户加入 docker 组并重新登录。准备 8 GiB 交换空间，确保 Docker 和测试工具可访问软件源。把 `guest_tools.py` 传入 VM 运行，准备 Node 24、pnpm 12、Bun 1.4.5、uv。创建 `~/ci.env`，至少写入 `export PATH="$HOME/.local/bin:$PATH"`。启用代理时让本机和 Docker 服务名绕过代理。预拉取 `node:24-bookworm-slim`，在 VM 内针对可信快照预热 Go 工具链和模块。将 `Dockerfile.pr-ui` 复制到 VM，运行 `docker build -t dify-pr-ui:1 - < Dockerfile.pr-ui`。在可信基线上完成 browsers 任务，UI 增量测试会只读挂载已安装的 Chromium，测试期间没有外部网络。离线容器内关闭 Playwright 的 trace 录制，防止临时磁盘被跟踪文件占满。浏览器测试及断言全部执行。
+2. 在 VM 安装 `docker.io docker-compose-v2 build-essential jq unzip golang-go libpq-dev pkg-config libgomp1 libmagic1 python3-yaml`，用户加入 docker 组并重新登录。准备 8 GiB 交换空间，确保 Docker 和测试工具可访问软件源。把 `guest_tools.py` 传入 VM 运行，准备 Node 24、pnpm 12、Bun 1.4.5、uv 和 ast-grep 0.51.4。创建 `~/ci.env`，至少写入 `export PATH="$HOME/.local/bin:$PATH"`。启用代理时让本机和 Docker 服务名绕过代理。预拉取 `node:24-bookworm-slim`，在 VM 内针对可信快照预热 Go 工具链和模块。将 `Dockerfile.pr-ui` 复制到 VM，运行 `docker build -t dify-pr-ui:1 - < Dockerfile.pr-ui`。在可信基线上完成 browsers 任务，UI 增量测试会只读挂载已安装的 Chromium，测试期间没有外部网络。离线容器内关闭 Playwright 的 trace 录制，防止临时磁盘被跟踪文件占满。浏览器测试及断言全部执行。
 3. Mac 上的 `dify-ci-agent:1` 通过 `Dockerfile.agent-ci` 构建。构建上下文只放可信基线的 `dify-agent/pyproject.toml` 和 `dify-agent/uv.lock`。其他依赖包括原有 `difyship-check:1`、`dify-loop:1` 和本地 API 运行镜像。
 4. 在 Mac 的 `~/DifyShip` 执行 `source bin/session` 和 `python3 bin/install.py`。安装器注册所有实例任务。第一次运行会下载依赖和浏览器。更新工具后可手动复测。
 

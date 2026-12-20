@@ -56,6 +56,9 @@ def main():
             shutil.copyfileobj(src, dst)
         (BIN / "uv").chmod(0o755)
     print("uv installed", flush=True)
+    subprocess.run(
+        [BIN / "uv", "tool", "install", "--python", "3.13", "--no-build", "ast-grep-cli==0.51.4"], check=True
+    )
     npm("@oven/bun-linux-aarch64", "1.4.5", "bin/bun")
     npm("node-linux-arm64", "24.24.0", "bin/node")
     npm("pnpm", "12.25.1", "bin/pnpm.mjs")
