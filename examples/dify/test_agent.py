@@ -167,6 +167,40 @@ class AgentTest(unittest.TestCase):
             loop.main(self.db)
             advance.assert_called_once()
 
+    def test_only_new_published_ci_success_can_resume_ci_hold(self):
+        j = dict(num=123, rev="v", base="a" * 40, head="b" * 40, pr=12, proof="reviewed", tree="c" * 40)
+        d.save("history.json", [dict(sha=j["base"])])
+        d.save("deploy.json", dict(phase="ready"))
+        d.save("health.json", dict(live=True))
+        d.save("ci.json", dict(phase="passed"))
+        loop.save(self.db, j, "pr")
+        with patch.object(loop, "advance", side_effect=loop.ship.Stop("Local incremental CI failed")):
+            loop.main(self.db)
+        held = d.read("loop.json")
+        self.assertEqual(held["phase"], "held")
+        record = dict(j, at="2099-01-01", merge="d" * 40, phase="success", posted=True)
+        name = f"pr-12-{j['head']}-{j['base']}.json"
+        for bad in [
+            dict(at=held["at"]),
+            dict(phase="failure"),
+            dict(posted=False),
+            dict(pr=11),
+            dict(head="e" * 40),
+            dict(base="f" * 40),
+            dict(merge="local-tree:" + j["tree"]),
+        ]:
+            d.save(name, dict(record, **bad))
+            self.assertIsNone(loop.recovered_pr(self.db))
+        d.save(name, record)
+        loop.save(self.db, j, "held", reason="Changes requested")
+        self.assertIsNone(loop.recovered_pr(self.db))
+        loop.save(self.db, j, "held", reason="Local incremental CI failed")
+        with patch.object(loop, "advance") as advance, patch.object(loop, "prep") as prep:
+            loop.main(self.db)
+            advance.assert_called_once()
+            self.assertEqual(advance.call_args.args[1]["phase"], "pr")
+            prep.assert_not_called()
+
     def test_branch_refresh_must_preserve_parent_order_and_reviewed_tree(self):
         head, base, tree, new = (letter * 40 for letter in "abcd")
         j = dict(

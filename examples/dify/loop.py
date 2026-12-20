@@ -411,6 +411,30 @@ def reply(db, j):
         )
 
 
+def recovered_pr(db):
+    """A later successful rerun may unblock a CI hold, never any other hold."""
+    for (data,) in db.execute("select data from jobs where phase='held' order by at"):
+        item = json.loads(data)
+        if item.get("reason") != "Local incremental CI failed" or not item.get("pr"):
+            continue
+        if not item.get("proof") or not item.get("tree") or item.get("merged"):
+            continue
+        base = d.read("history.json")[-1]["sha"]
+        result = d.read(f"pr-{item['pr']}-{item['head']}-{base}.json", {})
+        if (
+            result.get("phase") == "success"
+            and result.get("posted") is True
+            and result.get("at", "") > item["at"]
+            and result.get("pr") == item["pr"]
+            and result.get("head") == item["head"]
+            and result.get("base") == base
+            and re.fullmatch("[0-9a-f]{40}", result.get("merge", ""))
+        ):
+            item.pop("reason")
+            save(db, item, "pr", errors=0)
+            return item
+
+
 def main(db):
     setup(db)
     if (d.STATE / "pause").exists() or (d.STATE / "hold").exists():
@@ -436,11 +460,13 @@ def main(db):
         or d.read("ci.json", {}).get("phase") != "passed"
     ):
         return
-    j = json.loads(pending[0]) if pending else choose(db)
+    j = json.loads(pending[0]) if pending else recovered_pr(db)
+    if not j:
+        j = choose(db)
     if not j:
         return
     try:
-        if not pending or j["phase"] == "retry-proposal":
+        if j.get("phase") in (None, "retry-proposal"):
             save(db, j, "authoring")
             prep(db, j)
         if j["phase"] in ("authoring", "testing"):
@@ -455,7 +481,11 @@ def main(db):
         j.update(reason=detail[:170], errors=j.get("errors", 0) + 1)
         if j.get("merged"):
             save(db, j, "merged")
-        elif j["phase"] in ("authoring", "testing") or j["errors"] >= 3:
+        elif (
+            detail == "Local incremental CI failed"
+            or j["phase"] in ("authoring", "testing")
+            or j["errors"] >= 3
+        ):
             save(db, j, "held")
         else:
             save(db, j, j["phase"])
