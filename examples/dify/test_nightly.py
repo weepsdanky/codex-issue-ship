@@ -158,6 +158,17 @@ class LocalCITest(unittest.TestCase):
             with patch.object(prci, "git", side_effect=cached):
                 tree = prci.local_tree(1, head, base, [old, head], None)
                 self.assertEqual(git("show", tree + ":x"), "patch")
+                # Another shallow fetch can hide the current main commit's parent.
+                source = d.HOME / "trusted"
+                (source / ".git").mkdir(parents=True)
+                (source / ".git/shallow").write_text(old + "\n")
+                boundary = cache / ".git/shallow"
+                boundary.write_text(base + "\n")
+                import os
+
+                with patch.object(d, "SRC", source):
+                    self.assertEqual(prci.local_tree(1, head, base, [old, head], dict(os.environ)), tree)
+                boundary.unlink()
                 self.assertEqual(git("show", tree + ":other"), "new")
                 with self.assertRaises(RuntimeError):
                     prci.local_tree(1, head, base, [old, old], None)

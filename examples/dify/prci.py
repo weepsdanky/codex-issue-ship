@@ -58,6 +58,10 @@ def local_tree(num, head, base, previous, env):
         "https://github.com/" + TARGET + ".git",
         f"+refs/pull/{int(num)}/head:{branch}",
     )
+    # Depth-one fetches for other PR previews can mark a main commit shallow in the
+    # cache. Use the trusted source's graph boundary for this read-only ancestry check.
+    if env is not None and (d.SRC / ".git/shallow").is_file():
+        env = dict(env, GIT_SHALLOW_FILE=str(d.SRC / ".git/shallow"))
     if git("rev-parse", branch, env=env) != head:
         raise RuntimeError("merge-ref-moved")
     parents = [
